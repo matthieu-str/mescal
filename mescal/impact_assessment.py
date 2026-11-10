@@ -530,8 +530,6 @@ def validation_direct_carbon_emissions(
     :return: dataframe comparing the direct carbon emissions from the LCIA phase and the ESM if return_df is True
     """
 
-    model = self.model
-
     if save_df is False and return_df is False:
         raise ValueError('You must set at least one of the parameters save_df or return_df to True')
 
@@ -549,10 +547,25 @@ def validation_direct_carbon_emissions(
     R_direct.rename(columns={'Value': 'LCA direct carbon emissions'}, inplace=True)
     R_direct.drop(columns=['Impact_category', 'Type'], inplace=True)
 
-    R_direct['ESM direct carbon emissions'] = R_direct.apply(
-        lambda row: sum(model[(model.Name == row.Name) & (model.Flow.isin(carbon_flow_in_esm))]['Amount']),
-        axis=1
-    )
+    if self.pathway:
+        model_all_time_steps = self.model_all_time_steps
+        R_direct['ESM direct carbon emissions'] = R_direct.apply(
+            lambda row: sum(model_all_time_steps[
+                                (model_all_time_steps.Name == row.Name)
+                                & (model_all_time_steps.Flow.isin(carbon_flow_in_esm))
+                                & (model_all_time_steps.Year == row.Year)
+                            ]['Amount']),
+            axis=1
+        )
+    else:
+        model = self.model
+        R_direct['ESM direct carbon emissions'] = R_direct.apply(
+            lambda row: sum(model[
+                                (model.Name == row.Name)
+                                & (model.Flow.isin(carbon_flow_in_esm))
+                            ]['Amount']),
+            axis=1
+        )
 
     R_direct['Direct carbon emissions difference'] = (
             R_direct['ESM direct carbon emissions'] - R_direct['LCA direct carbon emissions'])

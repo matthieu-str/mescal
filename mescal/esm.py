@@ -1405,6 +1405,25 @@ class PathwayESM(ESM):
         self.mapping = pd.concat(list_mapping_time_steps, ignore_index=True)  # Concatenate all mappings
         self.mapping.drop_duplicates(inplace=True)  # Remove duplicates for the current time step
 
+        list_model_year = []
+        list_lifetime_year = []
+        for time_step in time_steps:
+            if 'model' in time_step:
+                model_year = time_step['model'].copy()
+            else:
+                model_year = self.model.copy()
+            model_year['Year'] = time_step['year']
+            list_model_year.append(model_year)
+
+            if 'lifetime' in time_step:
+                lifetime_year = time_step['lifetime'].copy()
+            else:
+                lifetime_year = self.model.copy()
+            lifetime_year['Year'] = time_step['year']
+            list_lifetime_year.append(lifetime_year)
+        self.model_all_time_steps = pd.concat(list_model_year, ignore_index=True)
+        self.lifetime_all_time_steps = pd.concat(list_lifetime_year, ignore_index=True)
+
     def change_location_mapping_file(self) -> None:
 
         list_mapping_time_steps = []
