@@ -80,6 +80,10 @@ def create_new_database_with_esm_results(
     esm_results_db_name = self.esm_results_db_name
     flows = mapping[mapping.Type == 'Flow']
 
+    if len(flows) == 0:
+        raise ValueError("There are no flows in the mapping file. Please add them, they are the types of datasets "
+                         "from which new markets are derived.")
+
     already_done = []
     perform_d_c = []
 
@@ -207,10 +211,6 @@ def create_new_database_with_esm_results(
             specific_db_name=esm_results_db_name,
         )
 
-    if return_database:
-        self.main_database = self.main_database - esm_results_db
-        return esm_results_db
-
     self.main_database = self.main_database - esm_results_db
 
     if write_database:
@@ -218,6 +218,12 @@ def create_new_database_with_esm_results(
         self._modify_written_activities(db=esm_results_db, db_type='esm results')
     else:
         self.logger.info('The techs_specifics.csv file has not been applied because the database has not been written.')
+
+    if return_database:
+        if write_database:
+            esm_results_db = Database(esm_results_db_name)  # accounts for modifications from tech_specifics.csv file
+
+        return esm_results_db
 
 
 def connect_esm_results_to_database(
@@ -245,7 +251,7 @@ def connect_esm_results_to_database(
     :return: None (copies and/or modifies the main database)
     """
 
-    if create_new_db is True:
+    if create_new_db:
         if isinstance(self.main_database.db_names, list) & (len(self.main_database.db_names) > 1):
             raise ValueError('The main database should contain only one database.')
         elif isinstance(self.main_database.db_names, list) & (len(self.main_database.db_names) == 1):

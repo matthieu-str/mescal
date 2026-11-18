@@ -153,7 +153,6 @@ class ESM:
         self.missing_construction_flow = None
         self.missing_input_flow_dict = None
         self.multi_regional = False
-        self.region = None
 
 
     def __repr__(self):
@@ -1210,10 +1209,9 @@ class ESM:
         :return: None (updates the mapping DataFrame)
         """
         esm_db_name = self.esm_db_name
-        if self.esm_db is not None:
-            esm_db = self.esm_db
-        else:
-            esm_db = Database(esm_db_name)
+        if self.esm_db is None:
+            self.esm_db = Database(esm_db_name)
+        esm_db = self.esm_db
         esm_db_as_dict_name = esm_db.db_as_dict_name
         if self.operation_metrics_for_all_time_steps:
             self.mapping['New_code'] = self.mapping.apply(
@@ -1358,7 +1356,6 @@ class MultiRegionalESM(ESM):
         self.esm_locations = esm_locations
         self.accepted_locations = accepted_locations
         self.locations_ranking = locations_ranking
-        self.region = None
         self.multi_regional = True
 
     def change_location_mapping_file(self):
@@ -1400,28 +1397,18 @@ class MultiRegionalESM(ESM):
             self.change_location_mapping_file()
         mapping_all_regions = self.mapping
 
-        self.region = self.esm_locations[0]
-        self.results_path_file += f'{self.region}/'
+        self.esm_location = self.esm_locations[0]
+        self.results_path_file += f'{self.esm_location}/'
 
         for region in self.esm_locations:  # Iterate over all regions
 
             # Update the ESM variable values for the current region
-            self.results_path_file = self.results_path_file.replace(self.region, region)
+            self.results_path_file = self.results_path_file.replace(self.esm_location, region)
             self.esm_location = region
             self.accepted_locations = accepted_locations_all_regions[region]
             self.locations_ranking = locations_ranking_all_regions[region]
             self.best_loc_in_ranking = {}
             self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
-
-            # # Location column computed again with region-specific locations_ranking
-            # # And renew the activity codes
-            # columns_to_drop = []
-            # for col in ['Location', 'Current_code', 'New_code']:
-            #     if col in self.mapping.columns:
-            #         columns_to_drop.append(col)
-            # self.mapping = self.mapping.drop(columns=columns_to_drop)
-
-            self.region = region
 
             self.logger.info(f"Creating datasets for region {region}")
             # create the ESM database for the current region
@@ -2029,7 +2016,11 @@ class PathwayESM(ESM):
             self.esm_db_name = self.esm_db_name.replace(str(self.year), str(time_step['year']))
             self.esm_results_db_name = self.esm_results_db_name.replace(str(self.year), str(time_step['year']))
             self.results_path_file = self.results_path_file.replace(str(self.year), str(time_step['year']))
-            self.double_counting_removal_amount = pd.read_csv(f'{self.results_path_file}double_counting_removal.csv')
+
+            # Those will be loaded in the methods
+            self.efficiency_differences_report = None
+            self.df_flows_set_to_zero = None
+            self.double_counting_removal_amount = None
 
             self.year = time_step['year']
             self.model = time_step['model']
@@ -2042,8 +2033,10 @@ class PathwayESM(ESM):
             df_flows_set_to_zero['Year'] = self.year
 
             if self.operation_metrics_for_all_time_steps:
-                self.df_flows_set_to_zero = pd.concat([self.df_flows_set_to_zero, df_flows_set_to_zero],
-                                                      ignore_index=True)
+                self.df_flows_set_to_zero = pd.concat(
+                    [self.df_flows_set_to_zero, df_flows_set_to_zero],
+                    ignore_index=True,
+                )
                 self.main_database += time_step['main_database']
                 self.esm_db += Database(db_names=self.esm_db_name)
                 self.mapping = mapping_all_time_steps[
