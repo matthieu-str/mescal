@@ -42,7 +42,7 @@ def generate_mod_file_ampl(
     elif assessment_type == 'territorial emissions':
         metric_type = 'TERRITORIAL'
     else:
-        raise ValueError(f"Unknown assessment type: {assessment_type}. Must be 'esm' or 'direct emissions'.")
+        raise ValueError(f"Unknown assessment type: {assessment_type}. Must be 'esm', 'territorial emissions' or 'direct emissions'.")
 
     if metadata is None:
         metadata = {}
@@ -80,94 +80,173 @@ def generate_mod_file_ampl(
             # Set of LCA indicators
             f.write('set INDICATORS;\n\n')
 
+        additional_sets_param = ''
+        additional_sets_var = ''
         if self.pathway:
-            # Declaring the parameters and variables
-            if assessment_type in ['esm', 'territorial emissions']:
-                f.write(f'param {metric_type.lower()}_op {{YEARS,INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_constr {{YEARS,INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_decom {{YEARS,INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_res {{YEARS,INDICATORS,RESOURCES}} default 0;\n'
-                        f'param limit_{metric_type.lower()}_year {{YEARS,INDICATORS}} default Infinity;\n'
-                        f'param limit_{metric_type.lower()} {{INDICATORS}} default Infinity;\n'
-                        f'var {metric_type}_constr {{PHASE,INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_decom {{PHASE,INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_op {{PHASE,INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_res {{PHASE,INDICATORS,RESOURCES}};\n'
-                        f'var Phase{metric_type} {{PHASE,INDICATORS}};\n'
-                        f'var Total{metric_type} {{INDICATORS}};\n\n')
+            additional_sets_param += 'YEARS,'
+            additional_sets_var += 'PHASE,'
+        if self.multi_regional:
+            reg_set = 'REGIONS'
+            reg_idx = 'reg'
+            additional_sets_param += f'{reg_set},'
+            additional_sets_var += f'{reg_set},'
+            rg_i = f"{reg_idx},"
+            rg_f = f"{reg_idx} in {reg_set}, "
+        else:
+            rg_i = ''
+            rg_f = ''
 
-            elif assessment_type == 'direct emissions':
-                f.write('param direct_op {YEARS,INDICATORS,TECHNOLOGIES} default 0;\n'
-                        'param limit_direct_year {YEARS,INDICATORS} default Infinity;\n'
-                        'param limit_direct {INDICATORS} default Infinity;\n'
-                        'var DIRECT_op {PHASE,INDICATORS,TECHNOLOGIES};\n'
-                        'var PhaseDIRECT {PHASE,INDICATORS};\n'
-                        'var TotalDIRECT {INDICATORS};\n\n')
+        # Declaring the parameters and variables
+        if assessment_type in ['esm', 'territorial emissions']:
+            f.write(
+                f'param {metric_type.lower()}_op {{{additional_sets_param}INDICATORS,TECHNOLOGIES}} default 0;\n'
+                f'param {metric_type.lower()}_constr {{{additional_sets_param}INDICATORS,TECHNOLOGIES}} default 0;\n'
+                f'param {metric_type.lower()}_decom {{{additional_sets_param}INDICATORS,TECHNOLOGIES}} default 0;\n'
+                f'param {metric_type.lower()}_res {{{additional_sets_param}INDICATORS,RESOURCES}} default 0;\n'
+                f'param limit_{metric_type.lower()} {{INDICATORS}} default Infinity;\n'
+                f'var {metric_type}_constr {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var {metric_type}_decom {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var {metric_type}_op {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var {metric_type}_res {{{additional_sets_var}INDICATORS,RESOURCES}};\n'
+                f'var Total{metric_type} {{INDICATORS}};\n\n'
+            )
+            if self.pathway and not self.multi_regional:
+                f.write(
+                    f'param limit_{metric_type.lower()}_year {{{additional_sets_param}INDICATORS}} default Infinity;\n'
+                    f'var Phase{metric_type} {{{additional_sets_var}INDICATORS}};\n\n'
+                )
+            elif self.multi_regional and not self.pathway:
+                f.write(
+                    f'param limit_{metric_type.lower()}_region {{{additional_sets_param}INDICATORS}} default Infinity;\n'
+                    f'var Region{metric_type} {{{additional_sets_var}INDICATORS}};\n\n'
+                )
+            elif self.pathway and self.multi_regional:
+                f.write(
+                    f'param limit_{metric_type.lower()}_year {{YEARS,INDICATORS}} default Infinity;\n'
+                    f'var Phase{metric_type} {{PHASE,INDICATORS}};\n'
+                    f'param limit_{metric_type.lower()}_region {{REGIONS,INDICATORS}} default Infinity;\n'
+                    f'var Region{metric_type} {{REGIONS,INDICATORS}};\n'
+                    f'param limit_{metric_type.lower()}_year_region {{YEARS,REGIONS,INDICATORS}} default Infinity;\n'
+                    f'var PhaseRegion{metric_type} {{PHASE,REGIONS,INDICATORS}};\n\n'
+                )
 
-            if assessment_type == 'territorial emissions':
-                # Abroad emissions parameters and variables
-                f.write('param limit_abroad_year {YEARS,INDICATORS} default Infinity;\n'
-                        'param limit_abroad {INDICATORS} default Infinity;\n'
-                        'var ABROAD_constr {PHASE,INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_decom {PHASE,INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_op {PHASE,INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_res {PHASE,INDICATORS,RESOURCES};\n'
-                        'var PhaseABROAD {PHASE,INDICATORS};\n'
-                        'var TotalABROAD {INDICATORS};\n\n')
+        elif assessment_type == 'direct emissions':
+            f.write(
+                f'param direct_op {{{additional_sets_param}INDICATORS,TECHNOLOGIES}} default 0;\n'
+                'param limit_direct {INDICATORS} default Infinity;\n'
+                f'var DIRECT_op {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                'var TotalDIRECT {INDICATORS};\n\n'
+            )
+            if self.pathway:
+                f.write('var PhaseDIRECT {PHASE,INDICATORS};\n')
+            if self.multi_regional:
+                f.write('var RegionDIRECT {REGIONS,INDICATORS};\n')
+            if self.pathway and not self.multi_regional:
+               f.write(f'param limit_direct_year {{{additional_sets_param}INDICATORS}} default Infinity;\n\n')
+            elif self.multi_regional and not self.pathway:
+                f.write(f'param limit_direct_region {{{additional_sets_param}INDICATORS}} default Infinity;\n\n')
+            elif self.pathway and self.multi_regional:
+                f.write(
+                    'var PhaseRegionDIRECT {PHASE,REGIONS,INDICATORS};\n'
+                    'param limit_direct_year {YEARS,INDICATORS} default Infinity;\n'
+                    'param limit_direct_region {REGIONS,INDICATORS} default Infinity;\n'
+                    'param limit_direct_year_region {YEARS,REGIONS,INDICATORS} default Infinity;\n\n'
+                )
 
+        if assessment_type == 'territorial emissions':
+            # Abroad emissions parameters and variables
+            f.write(
+                'param limit_abroad {INDICATORS} default Infinity;\n'
+                f'var ABROAD_constr {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var ABROAD_decom {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var ABROAD_op {{{additional_sets_var}INDICATORS,TECHNOLOGIES}};\n'
+                f'var ABROAD_res {{{additional_sets_var}INDICATORS,RESOURCES}};\n'
+                'var TotalABROAD {INDICATORS};\n\n'
+            )
+            if self.pathway and not self.multi_regional:
+                f.write(
+                    f'param limit_abroad_year {{{additional_sets_param}INDICATORS}} default Infinity;\n'
+                    f'var PhaseABROAD {{{additional_sets_var}INDICATORS}};\n\n'
+                )
+            elif self.multi_regional and not self.pathway:
+                f.write(
+                    f'param limit_abroad_region {{{additional_sets_param}INDICATORS}} default Infinity;\n'
+                    f'var RegionABROAD {{{additional_sets_var}INDICATORS}};\n\n'
+                )
+            elif self.pathway and self.multi_regional:
+                f.write(
+                    f'param limit_abroad_year {{YEARS,INDICATORS}} default Infinity;\n'
+                    f'var PhaseABROAD {{PHASE,INDICATORS}};\n'
+                    f'param limit_abroad_region {{REGIONS,INDICATORS}} default Infinity;\n'
+                    f'var RegionABROAD {{REGIONS,INDICATORS}};\n'
+                    f'param limit_abroad_year_region {{YEARS,REGIONS,INDICATORS}} default Infinity;\n'
+                    f'var PhaseRegionABROAD {{PHASE,REGIONS,INDICATORS}};\n\n'
+                )
+
+        if self.pathway:
             if assessment_type in ['esm', 'territorial emissions']:
                 # Equation of infrastructure variables (construction and decommission impacts scaled with the installed capacity)
-                f.write('# Construction\n'
-                        f'subject to {metric_type.lower()}_constr_calc {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                        f'  {metric_type}_constr[p,id,i] =\n'
-                        f'    sum {{p_inst in PHASE_WND union PHASE_UP_TO,\n'
-                        f'      ys_inst in PHASE_START[p_inst],\n'
-                        f'      ye_inst in PHASE_STOP[p_inst]:\n'
-                        f'      years_active[i,p_inst,p] > 0}}\n'
-                        f'      ({metric_type.lower()}_constr[ys_inst,id,i] + {metric_type.lower()}_constr[ye_inst,id,i]) / 2\n'
-                        f'      * F_new[p_inst,i] * years_active[i, p_inst, p] / ((lifetime[ys_inst,i] + lifetime[ye_inst,i]) / 2);\n\n')
+                f.write(
+                    '# Construction\n'
+                    f'subject to {metric_type.lower()}_constr_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  {metric_type}_constr[p,{rg_i}id,i] =\n'
+                    f'    sum {{p_inst in PHASE_WND union PHASE_UP_TO,\n'
+                    f'      ys_inst in PHASE_START[p_inst],\n'
+                    f'      ye_inst in PHASE_STOP[p_inst]:\n'
+                    f'      years_active[i,p_inst,p] > 0}}\n'
+                    f'      ({metric_type.lower()}_constr[ys_inst,{rg_i}id,i] + {metric_type.lower()}_constr[ye_inst,{rg_i}id,i]) / 2\n'
+                    f'      * F_new[p_inst,{rg_i}i] * years_active[i,p_inst,p] / ((lifetime[ys_inst,{rg_i}i] + lifetime[ye_inst,{rg_i}i]) / 2);\n\n'
+                )
 
-                f.write('# Decommission\n'
-                        f'subject to {metric_type.lower()}_decom_calc {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                        f'  {metric_type}_decom[p,id,i] =\n'
-                        f'    sum {{p_inst in PHASE_WND union PHASE_UP_TO,\n'
-                        f'      ys_inst in PHASE_START[p_inst],\n'
-                        f'      ye_inst in PHASE_STOP[p_inst]:\n'
-                        f'      years_active[i,p_inst,p] > 0}}\n'
-                        f'      ({metric_type.lower()}_decom[ys_inst,id,i] + {metric_type.lower()}_decom[ye_inst,id,i]) / 2\n'
-                        f'      * F_new[p_inst,i] * years_active[i, p_inst, p] / ((lifetime[ys_inst,i] + lifetime[ye_inst,i]) / 2);\n\n')
+                f.write(
+                    '# Decommission\n'
+                    f'subject to {metric_type.lower()}_decom_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  {metric_type}_decom[p,{rg_i}id,i] =\n'
+                    f'    sum {{p_inst in PHASE_WND union PHASE_UP_TO,\n'
+                    f'      ys_inst in PHASE_START[p_inst],\n'
+                    f'      ye_inst in PHASE_STOP[p_inst]:\n'
+                    f'      years_active[i,p_inst,p] > 0}}\n'
+                    f'      ({metric_type.lower()}_decom[ys_inst,{rg_i}id,i] + {metric_type.lower()}_decom[ye_inst,{rg_i}id,i]) / 2\n'
+                    f'      * F_new[p_inst,{rg_i}i] * years_active[i,p_inst,p] / ((lifetime[ys_inst,{rg_i}i] + lifetime[ye_inst,{rg_i}i]) / 2);\n\n'
+                )
 
             # Equation of operation variables (operation impacts scaled with the annual production)
-            f.write('# Operation\n'
-                    f'subject to {metric_type.lower()}_op_calc {{p in PHASE_WND union PHASE_UP_TO, y_start in PHASE_START[p], y_stop in PHASE_STOP[p], id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                    f'  {metric_type}_op[p,id,i] =\n'
-                    f'    ({metric_type.lower()}_op[y_start,id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_start,i,t])\n'
-                    f'    + {metric_type.lower()}_op[y_stop,id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_stop,i,t])) / 2\n'
-                    f'    * t_phase;\n\n')
+            f.write(
+                '# Operation\n'
+                f'subject to {metric_type.lower()}_op_calc {{p in PHASE_WND union PHASE_UP_TO, y_start in PHASE_START[p], y_stop in PHASE_STOP[p], {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                f'  {metric_type}_op[p,{rg_i}id,i] =\n'
+                f'    ({metric_type.lower()}_op[y_start,{rg_i}id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_start,{rg_i}i,t])\n'
+                f'    + {metric_type.lower()}_op[y_stop,{rg_i}id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_stop,{rg_i}i,t])) / 2\n'
+                f'    * t_phase;\n\n'
+            )
 
             if assessment_type in ['esm', 'territorial emissions']:
                 # Equation of resource variables (resources impacts scaled with the annual usage)
-                f.write('# Resources\n'
-                        f'subject to {metric_type.lower()}_res_calc {{p in PHASE_WND union PHASE_UP_TO, y_start in PHASE_START[p], y_stop in PHASE_STOP[p], id in INDICATORS, r in RESOURCES}}:\n'
-                        f'  {metric_type}_res[p,id,r] =\n'
-                        f'    ({metric_type.lower()}_res[y_start,id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_start,r,t])\n'
-                        f'    + {metric_type.lower()}_res[y_stop,id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_stop,r,t])) / 2\n'
-                        f'    * t_phase;\n\n')
+                f.write(
+                    '# Resources\n'
+                    f'subject to {metric_type.lower()}_res_calc {{p in PHASE_WND union PHASE_UP_TO, y_start in PHASE_START[p], y_stop in PHASE_STOP[p], {rg_f}id in INDICATORS, r in RESOURCES}}:\n'
+                    f'  {metric_type}_res[p,{rg_i}id,r] =\n'
+                    f'    ({metric_type.lower()}_res[y_start,{rg_i}id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_start,{rg_i}r,t])\n'
+                    f'    + {metric_type.lower()}_res[y_stop,{rg_i}id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[y_stop,{rg_i}r,t])) / 2\n'
+                    f'    * t_phase;\n\n'
+                )
 
             if assessment_type == 'territorial emissions':
                 # Equations of abroad emissions
-                f.write('# Abroad impacts\n'
-                        'subject to abroad_constr_calc {p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_constr[p,id,i] = LCIA_constr[p,id,i] - TERRITORIAL_constr[p,id,i];\n'
-                        '\n'
-                        'subject to abroad_decom_calc {p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_decom[p,id,i] = LCIA_decom[p,id,i] - TERRITORIAL_decom[p,id,i];\n'
-                        '\n'
-                        'subject to abroad_op_calc {p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_op[p,id,i] = LCIA_op[p,id,i] - TERRITORIAL_op[p,id,i];\n'
-                        '\n'
-                        'subject to abroad_res_calc {p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, r in RESOURCES}:\n'
-                        '  ABROAD_res[p,id,r] = LCIA_res[p,id,r] - TERRITORIAL_res[p,id,r];\n\n')
+                f.write(
+                    '# Abroad impacts\n'
+                    f'subject to abroad_constr_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_constr[p,{rg_i}id,i] = LCIA_constr[p,{rg_i}id,i] - TERRITORIAL_constr[p,{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_decom_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_decom[p,{rg_i}id,i] = LCIA_decom[p,{rg_i}id,i] - TERRITORIAL_decom[p,{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_op_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_op[p,{rg_i}id,i] = LCIA_op[p,{rg_i}id,i] - TERRITORIAL_op[p,{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_res_calc {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, r in RESOURCES}}:\n'
+                    f'  ABROAD_res[p,{rg_i}id,r] = LCIA_res[p,{rg_i}id,r] - TERRITORIAL_res[p,{rg_i}id,r];\n\n'
+                )
 
             # Equation defining the total impact (sum over all technologies and resources)
             if assessment_type in ['esm', 'territorial emissions']:
@@ -176,16 +255,35 @@ def generate_mod_file_ampl(
                 else:
                     metric_type_list = [metric_type]
                 for metric in metric_type_list:
-                    f.write(f'subject to phase{metric}_calc_r {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS}}:\n'
-                            f'  Phase{metric}[p,id] = sum {{i in TECHNOLOGIES}} ({metric}_constr[p,id,i] + {metric}_decom[p,id,i]\n'
-                            f'+ {metric}_op[p,id,i]) + sum{{r in RESOURCES}} ({metric}_res[p,id,r]);\n\n'
-                            f'subject to total{metric}_calc_r {{id in INDICATORS}}:\n'
-                            f'  Total{metric}[id] = sum {{p in PHASE_WND union PHASE_UP_TO}} Phase{metric}[p,id];\n\n')
+                    f.write(
+                        f'subject to phase{metric}_calc_r {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS}}:\n'
+                        f'  Phase{metric}[p,id] = sum {{{rg_f}i in TECHNOLOGIES}} ({metric}_constr[p,{rg_i}id,i] + {metric}_decom[p,{rg_i}id,i]\n'
+                        f'+ {metric}_op[p,{rg_i}id,i]) + sum{{{rg_f}r in RESOURCES}} ({metric}_res[p,{rg_i}id,r]);\n\n'
+                        f'subject to total{metric}_calc_r {{id in INDICATORS}}:\n'
+                        f'  Total{metric}[id] = sum {{p in PHASE_WND union PHASE_UP_TO}} Phase{metric}[p,id];\n\n'
+                    )
+                    if self.multi_regional:
+                        f.write(
+                            f'subject to phaseRegion{metric}_calc_r {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS}}:\n'
+                            f'  PhaseRegion{metric}[p,{rg_i}id] = sum {{i in TECHNOLOGIES}} ({metric}_constr[p,{rg_i}id,i] + {metric}_decom[p,{rg_i}id,i] + {metric}_op[p,{rg_i}id,i])\n'
+                            f'    + sum {{r in RESOURCES}} {metric}_res[p,{rg_i}id,r];\n\n'
+                            f'subject to region{metric}_calc_r {{{rg_f}id in INDICATORS}}:\n'
+                            f'  Region{metric}[{rg_i}id] = sum {{p in PHASE_WND union PHASE_UP_TO}} PhaseRegion{metric}[p,{rg_i}id];\n\n'
+                        )
             elif assessment_type == 'direct emissions':
-                f.write('subject to phaseDIRECT_calc_r {p in PHASE_WND union PHASE_UP_TO, id in INDICATORS}:\n'
-                        '  PhaseDIRECT[p,id] = sum {i in TECHNOLOGIES} DIRECT_op[p,id,i];\n\n'
-                        'subject to totalDIRECT_calc_r {id in INDICATORS}:\n'
-                        '  TotalDIRECT[id] = sum {p in PHASE_WND union PHASE_UP_TO} PhaseDIRECT[p,id];\n\n')
+                f.write(
+                    f'subject to phaseDIRECT_calc_r {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS}}:\n'
+                    f'  PhaseDIRECT[p,id] = sum {{{rg_f}i in TECHNOLOGIES}} DIRECT_op[p,{rg_i}id,i];\n\n'
+                    'subject to totalDIRECT_calc_r {id in INDICATORS}:\n'
+                    '  TotalDIRECT[id] = sum {p in PHASE_WND union PHASE_UP_TO} PhaseDIRECT[p,id];\n\n'
+                )
+                if self.multi_regional:
+                    f.write(
+                        f'subject to phaseRegionDIRECT_calc_r {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS}}:\n'
+                        f'  PhaseRegionDIRECT[p,{rg_i}id] = sum {{i in TECHNOLOGIES}} DIRECT_op[p,{rg_i}id,i];\n\n'
+                        f'subject to regionDIRECT_calc_r {{{rg_f}id in INDICATORS}}:\n'
+                        f'  RegionDIRECT[{rg_i}id] = sum {{p in PHASE_WND union PHASE_UP_TO}} PhaseRegionDIRECT[p,{rg_i}id];\n\n'
+                    )
 
             # Equation putting a limit to the total impact
             if assessment_type == 'territorial emissions':
@@ -193,64 +291,55 @@ def generate_mod_file_ampl(
             else:
                 metric_type_list = [metric_type]
             for metric in metric_type_list:
-                f.write(f'subject to phase{metric}_limit {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, y_start in PHASE_START[p], y_stop in PHASE_STOP[p]}}:\n'
-                        f'  Phase{metric}[p,id] <= t_phase * (limit_{metric.lower()}_year[y_start,id] + limit_{metric.lower()}_year[y_stop,id]) / 2;\n\n'
-                        f'subject to total{metric}_limit {{id in INDICATORS}}:\n'
-                        f'  Total{metric}[id] <= limit_{metric.lower()}[id];\n\n')
+                f.write(
+                    f'subject to phase{metric}_limit {{p in PHASE_WND union PHASE_UP_TO, id in INDICATORS, y_start in PHASE_START[p], y_stop in PHASE_STOP[p]}}:\n'
+                    f'  Phase{metric}[p,id] <= t_phase * (limit_{metric.lower()}_year[y_start,id] + limit_{metric.lower()}_year[y_stop,id]) / 2;\n\n'
+                    f'subject to total{metric}_limit {{id in INDICATORS}}:\n'
+                    f'  Total{metric}[id] <= limit_{metric.lower()}[id];\n\n'
+                )
+                if self.multi_regional:
+                    f.write(
+                        f'subject to phaseRegion{metric}_limit {{p in PHASE_WND union PHASE_UP_TO, {rg_f}id in INDICATORS, y_start in PHASE_START[p], y_stop in PHASE_STOP[p]}}:\n'
+                        f'  PhaseRegion{metric}[p,{rg_i}id] <= t_phase * (limit_{metric.lower()}_year_region[y_start,{rg_i}id] + limit_{metric.lower()}_year_region[y_stop,{rg_i}id]) / 2;\n\n'
+                        f'subject to region{metric}_limit {{{rg_f}id in INDICATORS}}:\n'
+                        f'  Region{metric}[{rg_i}id] <= limit_{metric.lower()}_region[{rg_i}id];\n\n'
+                    )
 
                 # Declaring the total amount variables
                 for abbrev in list(impact_abbrev.Abbrev):
-                    f.write(f'var Total{metric}_{abbrev};\n'
-                            f'subject to {metric}_{abbrev}_cal:\n'
-                            f"  Total{metric}_{abbrev} = Total{metric}['{abbrev}'] + TotalTransitionCost*1e-6;\n\n")
-        else:
-            # Declaring the parameters and variables
-            if assessment_type in ['esm', 'territorial emissions']:
-                f.write(f'param {metric_type.lower()}_constr {{INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_decom {{INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_op {{INDICATORS,TECHNOLOGIES}} default 0;\n'
-                        f'param {metric_type.lower()}_res {{INDICATORS,RESOURCES}} default 0;\n'
-                        f'param limit_{metric_type.lower()} {{INDICATORS}} default Infinity;\n'
-                        f'var {metric_type}_constr {{INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_decom {{INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_op {{INDICATORS,TECHNOLOGIES}};\n'
-                        f'var {metric_type}_res {{INDICATORS,RESOURCES}};\n'
-                        f'var Total{metric_type} {{INDICATORS}};\n\n')
-
-            elif assessment_type == 'direct emissions':
-                f.write('param direct_op {INDICATORS,TECHNOLOGIES} default 0;\n'
-                        'param limit_direct {INDICATORS} default Infinity;\n'
-                        'var DIRECT_op {INDICATORS,TECHNOLOGIES};\n'
-                        'var TotalDIRECT {INDICATORS};\n\n')
-
-            if assessment_type == 'territorial emissions':
-                # Abroad emissions parameters and variables
-                f.write('param limit_abroad {INDICATORS} default Infinity;\n'
-                        'var ABROAD_constr {INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_decom {INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_op {INDICATORS,TECHNOLOGIES};\n'
-                        'var ABROAD_res {INDICATORS,RESOURCES};\n'
-                        'var TotalABROAD {INDICATORS};\n\n')
-
+                    f.write(
+                        f'var Total{metric}_{abbrev};\n'
+                        f'subject to {metric}_{abbrev}_cal:\n'
+                        f"  Total{metric}_{abbrev} = Total{metric}['{abbrev}'] + TotalTransitionCost*1e-6;\n\n"
+                    )
+        else:  # snapshot
             if assessment_type in ['esm', 'territorial emissions']:
                 # Equation of infrastructure variables (construction and decommission impacts scaled with the installed capacity)
                 if energyscope_version == 'epfl':
-                    f.write('# Construction\n'
-                            f'subject to {metric_type.lower()}_constr_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                            f'  {metric_type}_constr[id,i] = {metric_type.lower()}_constr[id,i] * F_Mult[i] / lifetime[i];\n\n')
+                    f.write(
+                        '# Construction\n'
+                        f'subject to {metric_type.lower()}_constr_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                        f'  {metric_type}_constr[{rg_i}id,i] = {metric_type.lower()}_constr[{rg_i}id,i] * F_Mult[{rg_i}i] / lifetime[{rg_i}i];\n\n'
+                    )
 
-                    f.write('# Decommission\n'
-                            f'subject to {metric_type.lower()}_decom_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                            f'  {metric_type}_decom[id,i] = {metric_type.lower()}_decom[id,i] * F_Mult[i] / lifetime[i];\n\n')
+                    f.write(
+                        '# Decommission\n'
+                        f'subject to {metric_type.lower()}_decom_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                        f'  {metric_type}_decom[{rg_i}id,i] = {metric_type.lower()}_decom[{rg_i}id,i] * F_Mult[{rg_i}i] / lifetime[{rg_i}i];\n\n'
+                    )
 
                 elif energyscope_version == 'core':
-                    f.write('# Construction\n'
-                            f'subject to {metric_type.lower()}_constr_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                            f'  {metric_type}_constr[id,i] = {metric_type.lower()}_constr[id,i] * F[i] / lifetime[i];\n\n')
+                    f.write(
+                        '# Construction\n'
+                        f'subject to {metric_type.lower()}_constr_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                        f'  {metric_type}_constr[{rg_i}id,i] = {metric_type.lower()}_constr[{rg_i}id,i] * F[{rg_i}i] / lifetime[{rg_i}i];\n\n'
+                    )
 
-                    f.write('# Decommission\n'
-                            f'subject to {metric_type.lower()}_decom_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                            f'  {metric_type}_decom[id,i] = {metric_type.lower()}_decom[id,i] * F[i] / lifetime[i];\n\n')
+                    f.write(
+                        '# Decommission\n'
+                        f'subject to {metric_type.lower()}_decom_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                        f'  {metric_type}_decom[{rg_i}id,i] = {metric_type.lower()}_decom[{rg_i}id,i] * F[{rg_i}i] / lifetime[{rg_i}i];\n\n'
+                    )
 
                 else:
                     raise ValueError(f"Unknown energyscope_version: {energyscope_version}. Only 'epfl' and 'core' are "
@@ -258,15 +347,19 @@ def generate_mod_file_ampl(
 
             # Equation of operation variables (operation impacts scaled with the annual production)
             if energyscope_version == 'epfl':
-                f.write('# Operation\n'
-                        f'subject to {metric_type.lower()}_op_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                        f'  {metric_type}_op[id,i] = {metric_type.lower()}_op[id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[i,t]);\n\n')
+                f.write(
+                    '# Operation\n'
+                    f'subject to {metric_type.lower()}_op_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  {metric_type}_op[{rg_i}id,i] = {metric_type.lower()}_op[{rg_i}id,i] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[{rg_i}i,t]);\n\n'
+                )
 
             elif energyscope_version == 'core':
-                f.write('# Operation\n'
-                        f'subject to {metric_type.lower()}_op_calc {{id in INDICATORS, i in TECHNOLOGIES}}:\n'
-                        f'  {metric_type}_op[id,i] = {metric_type.lower()}_op[id,i] * sum {{t in PERIODS, h in HOUR_OF_PERIOD [t], '
-                        f'td in TYPICAL_DAY_OF_PERIOD [t]}} (t_op[h,td] * F_t[i,h,td]);\n\n')
+                f.write(
+                    '# Operation\n'
+                    f'subject to {metric_type.lower()}_op_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  {metric_type}_op[{rg_i}id,i] = {metric_type.lower()}_op[{rg_i}id,i] * sum {{t in PERIODS, h in HOUR_OF_PERIOD [t], '
+                    f'td in TYPICAL_DAY_OF_PERIOD [t]}} (t_op[h,td] * F_t[{rg_i}i,h,td]);\n\n'
+                )
 
             else:
                 raise ValueError(f"Unknown energyscope_version: {energyscope_version}. Only 'epfl' and 'core' are "
@@ -275,15 +368,19 @@ def generate_mod_file_ampl(
             if assessment_type in ['esm', 'territorial emissions']:
                 # Equation of resource variables (resources impacts scaled with the annual usage)
                 if energyscope_version == 'epfl':
-                    f.write('# Resources\n'
-                            f'subject to {metric_type.lower()}_res_calc {{id in INDICATORS, r in RESOURCES}}:\n'
-                            f'  {metric_type}_res[id,r] = {metric_type.lower()}_res[id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[r,t]);\n\n')
+                    f.write(
+                        '# Resources\n'
+                        f'subject to {metric_type.lower()}_res_calc {{{rg_f}id in INDICATORS, r in RESOURCES}}:\n'
+                        f'  {metric_type}_res[{rg_i}id,r] = {metric_type.lower()}_res[{rg_i}id,r] * sum {{t in PERIODS}} (t_op[t] * F_Mult_t[{rg_i}r,t]);\n\n'
+                    )
 
                 elif energyscope_version == 'core':
-                    f.write('# Resources\n'
-                            f'subject to {metric_type.lower()}_res_calc {{id in INDICATORS, r in RESOURCES}}:\n'
-                            f'  {metric_type}_res[id,r] = {metric_type.lower()}_res[id,r] * sum {{t in PERIODS, h in HOUR_OF_PERIOD [t], '
-                            f'td in TYPICAL_DAY_OF_PERIOD [t]}} (t_op[h,td] * F_t[r,h,td]);\n\n')
+                    f.write(
+                        '# Resources\n'
+                        f'subject to {metric_type.lower()}_res_calc {{{rg_f}id in INDICATORS, r in RESOURCES}}:\n'
+                        f'  {metric_type}_res[{rg_i}id,r] = {metric_type.lower()}_res[{rg_i}id,r] * sum {{t in PERIODS, h in HOUR_OF_PERIOD [t], '
+                        f'td in TYPICAL_DAY_OF_PERIOD [t]}} (t_op[h,td] * F_t[{rg_i}r,h,td]);\n\n'
+                    )
 
                 else:
                     raise ValueError(f"Unknown energyscope_version: {energyscope_version}. Only 'epfl' and 'core' are "
@@ -291,18 +388,20 @@ def generate_mod_file_ampl(
 
             if assessment_type == 'territorial emissions':
                 # Equations of abroad emissions
-                f.write('# Abroad impacts\n'
-                        'subject to abroad_constr_calc {id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_constr[id,i] = LCIA_constr[id,i] - TERRITORIAL_constr[id,i];\n'
-                        '\n'
-                        'subject to abroad_decom_calc {id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_decom[id,i] = LCIA_decom[id,i] - TERRITORIAL_decom[id,i];\n'
-                        '\n'
-                        'subject to abroad_op_calc {id in INDICATORS, i in TECHNOLOGIES}:\n'
-                        '  ABROAD_op[id,i] = LCIA_op[id,i] - TERRITORIAL_op[id,i];\n'
-                        '\n'
-                        'subject to abroad_res_calc {id in INDICATORS, r in RESOURCES}:\n'
-                        '  ABROAD_res[id,r] = LCIA_res[id,r] - TERRITORIAL_res[id,r];\n\n')
+                f.write(
+                    '# Abroad impacts\n'
+                    f'subject to abroad_constr_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_constr[{rg_i}id,i] = LCIA_constr[{rg_i}id,i] - TERRITORIAL_constr[{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_decom_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_decom[{rg_i}id,i] = LCIA_decom[{rg_i}id,i] - TERRITORIAL_decom[{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_op_calc {{{rg_f}id in INDICATORS, i in TECHNOLOGIES}}:\n'
+                    f'  ABROAD_op[{rg_i}id,i] = LCIA_op[{rg_i}id,i] - TERRITORIAL_op[{rg_i}id,i];\n'
+                    '\n'
+                    f'subject to abroad_res_calc {{{rg_f}id in INDICATORS, r in RESOURCES}}:\n'
+                    f'  ABROAD_res[{rg_i}id,r] = LCIA_res[{rg_i}id,r] - TERRITORIAL_res[{rg_i}id,r];\n\n'
+                )
 
             # Equation defining the total impact (sum over all technologies and resources)
             if assessment_type in ['esm', 'territorial emissions']:
@@ -311,13 +410,28 @@ def generate_mod_file_ampl(
                 else:
                     metric_type_list = [metric_type]
                 for metric in metric_type_list:
-                    f.write(f'subject to total{metric}_calc_r {{id in INDICATORS}}:\n'
-                            f'  Total{metric}[id] = sum {{i in TECHNOLOGIES}} ({metric}_constr[id,i] + {metric}_decom[id,i] '
-                            f'+ {metric}_op[id,i]) + sum{{r in RESOURCES}} ({metric}_res[id,r]);\n\n')
+                    f.write(
+                        f'subject to total{metric}_calc_r {{id in INDICATORS}}:\n'
+                        f'  Total{metric}[id] = sum {{{rg_f}i in TECHNOLOGIES}} ({metric}_constr[{rg_i}id,i] + {metric}_decom[{rg_i}id,i] '
+                        f'+ {metric}_op[{rg_i}id,i]) + sum{{{rg_f}r in RESOURCES}} ({metric}_res[{rg_i}id,r]);\n\n'
+                    )
+                    if self.multi_regional:
+                        f.write(
+                            f'subject to region{metric}_calc_r {{{rg_f}id in INDICATORS}}:\n'
+                            f'  Region{metric}[{rg_i}id] = sum {{i in TECHNOLOGIES}} ({metric}_constr[{rg_i}id,i] + {metric}_decom[{rg_i}id,i] '
+                            f'+ {metric}_op[{rg_i}id,i]) + sum{{r in RESOURCES}} ({metric}_res[{rg_i}id,r]);\n\n'
+                        )
 
             elif assessment_type == 'direct emissions':
-                f.write('subject to totalDIRECT_calc_r {id in INDICATORS}:\n'
-                        '  TotalDIRECT[id] = sum {i in TECHNOLOGIES} DIRECT_op[id,i];\n\n')
+                f.write(
+                    'subject to totalDIRECT_calc_r {id in INDICATORS}:\n'
+                    f'  TotalDIRECT[id] = sum {{{rg_f}i in TECHNOLOGIES}} DIRECT_op[{rg_i}id,i];\n\n'
+                )
+                if self.multi_regional:
+                    f.write(
+                        f'subject to regionDIRECT_calc_r {{{rg_f}id in INDICATORS}}:\n'
+                        f'  RegionDIRECT[{rg_i}id] = sum {{i in TECHNOLOGIES}} DIRECT_op[{rg_i}id,i];\n\n'
+                    )
 
             # Equation putting a limit to the total impact
             if assessment_type == 'territorial emissions':
@@ -325,11 +439,20 @@ def generate_mod_file_ampl(
             else:
                 metric_type_list = [metric_type]
             for metric in metric_type_list:
-                f.write(f'subject to total{metric}_limit {{id in INDICATORS}}:\n'
-                        f'  Total{metric}[id] <= limit_{metric.lower()}[id];\n\n')
+                f.write(
+                    f'subject to total{metric}_limit {{id in INDICATORS}}:\n'
+                    f'  Total{metric}[id] <= limit_{metric.lower()}[id];\n\n'
+                )
+                if self.multi_regional:
+                    f.write(
+                        f'subject to region{metric}_limit {{{rg_f}id in INDICATORS}}:\n'
+                        f'  Region{metric}[{rg_i}id] <= limit_{metric.lower()}_region[{rg_i}id];\n\n'
+                    )
 
                 # Declaring the total amount variables
                 for abbrev in list(impact_abbrev.Abbrev):
-                    f.write(f'var Total{metric}_{abbrev};\n'
-                            f'subject to {metric}_{abbrev}_cal:\n'
-                            f"  Total{metric}_{abbrev} = Total{metric}['{abbrev}'] + TotalCost*1e-6;\n\n")
+                    f.write(
+                        f'var Total{metric}_{abbrev};\n'
+                        f'subject to {metric}_{abbrev}_cal:\n'
+                        f"  Total{metric}_{abbrev} = Total{metric}['{abbrev}'] + TotalCost*1e-6;\n\n"
+                    )
