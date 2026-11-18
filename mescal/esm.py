@@ -1522,6 +1522,120 @@ class MultiRegionalESM(ESM):
 
         return impact_scores, contrib_analysis, df_req_technosphere
 
+    def create_new_database_with_esm_results(
+            self,
+            esm_results: pd.DataFrame,
+            return_database: bool = False,
+            write_database: bool = True,
+            *args, **kwargs
+    ) -> Database | None:
+
+        if return_database is False and write_database is False:
+            raise ValueError('The new database should be either returned or written.')
+
+        all_esm_results_databases = Database(db_as_list=[])
+
+        # Store the original ESM variable values
+        esm_results_db_name = self.esm_results_db_name
+        original_results_path_file = self.results_path_file
+        accepted_locations_all_regions = self.accepted_locations
+        locations_ranking_all_regions = self.locations_ranking
+        if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
+            self.change_location_mapping_file()
+        if 'New_code' not in self.mapping.columns:
+            self._get_new_code()
+        if 'Current_code' not in self.mapping.columns:
+            self._get_original_code()
+        mapping_all_regions = self.mapping.copy()
+
+        self.esm_location = self.esm_locations[0]
+        self.results_path_file += f'{self.esm_location}/'
+
+        for region in self.esm_locations:  # Iterate over all regions
+
+            # Update the ESM variable values for the current region
+            self.results_path_file = self.results_path_file.replace(self.esm_location, region)
+            self.esm_location = region
+            self.accepted_locations = accepted_locations_all_regions[region]
+            self.locations_ranking = locations_ranking_all_regions[region]
+            self.best_loc_in_ranking = {}
+            self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
+
+            # Those will be loaded in the methods
+            self.efficiency_differences_report = None
+            self.df_flows_set_to_zero = None
+            self.double_counting_removal_amount = None
+
+            # create the ESM database for the current region
+            esm_results_db = super().create_new_database_with_esm_results(
+                return_database=True,
+                write_database=False,
+                esm_results=esm_results[esm_results['Region'] == region],
+                *args, **kwargs
+            )
+
+            # Change the dataset locations to the current region
+            for act in esm_results_db.db_as_list:
+                prod_flow = Dataset(act).get_production_flow()
+                act['location'] = region
+                prod_flow['location'] = region
+                act['comment'] = f'ESM region: {region}. ' + act.get('comment', '')
+
+            all_esm_results_databases += esm_results_db  # concatenate all databases created for each region
+
+        # Restore the original ESM variable values
+        self.results_path_file = original_results_path_file
+        self.accepted_locations = accepted_locations_all_regions
+        self.locations_ranking = locations_ranking_all_regions
+        self.mapping = mapping_all_regions
+
+        if write_database:
+            all_esm_results_databases.write_to_brightway(esm_results_db_name)
+            self.logger.info("Relinking the energy flows of the ESM results database to itself...")
+            self.connect_esm_results_to_database(
+                create_new_db=False,
+                esm_results_db_name=esm_results_db_name,
+                specific_db_name=esm_results_db_name,
+            )
+
+        if write_database:
+            # Modifies the written database according to specifications in tech_specifics.csv
+            self._modify_written_activities(db=all_esm_results_databases, db_type='esm results')
+        else:
+            self.logger.info('The techs_specifics.csv file has not been applied because the database has not been written.')
+
+        if return_database:
+            if write_database:
+                all_esm_results_databases = Database(esm_results_db_name)  # accounts for modifications from tech_specifics.csv file
+
+            return all_esm_results_databases
+
+    def connect_esm_results_to_database(
+            self,
+            create_new_db: bool = False,
+            write_database: bool = False,
+            locations: dict[str, str] = None,
+            new_db_name: str = None,
+            *args, **kwargs
+    ) -> None:
+
+        for region in self.esm_locations:
+            self.esm_location = region
+
+            super().connect_esm_results_to_database(
+                create_new_db=True,
+                write_database=False,
+                locations=locations[region] if locations is not None else [region],
+                new_db_name=new_db_name,
+                *args, ** kwargs
+            )
+
+        if new_db_name is None and create_new_db is True:
+            new_db_name = self.main_database.db_names + f'_with_esm_results'
+
+        if create_new_db and write_database:
+            self.main_database.write_to_brightway(new_db_name)  # Write the new database
+
 
 class PathwayESM(ESM):
     """
