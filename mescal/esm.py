@@ -1485,7 +1485,7 @@ class MultiRegionalESM(ESM):
 
         self.mapping = pd.concat(list_mapping_all_regions)
 
-    def compute_impact_scores(self, *args, **kwargs):
+    def compute_impact_scores(self, assessment_type: str = 'esm', *args, **kwargs):
 
         if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
             self.change_location_mapping_file()
@@ -1493,12 +1493,26 @@ class MultiRegionalESM(ESM):
         if 'Region' not in self.technology_compositions.columns:
             self.technology_compositions = self.technology_compositions.merge(pd.DataFrame({'Region': self.esm_locations}), how='cross')
 
-        impact_scores, contrib_analysis, df_req_technosphere = super().compute_impact_scores(*args, **kwargs)
+        list_df_activities_subject_to_double_counting = []
+        for region in self.esm_locations:
+            df = pd.read_csv(f"{self.results_path_file}{region}/activities_subject_to_double_counting.csv")
+            df['Region'] = region
+            list_df_activities_subject_to_double_counting.append(df)
+        self.df_activities_subject_to_double_counting = pd.concat(list_df_activities_subject_to_double_counting)
 
-        df_new_codes = pd.concat([
-            self.mapping[['New_code', 'Region']],
-            self.technology_compositions[['New_code', 'Region']],
-        ])
+        impact_scores, contrib_analysis, df_req_technosphere = super().compute_impact_scores(
+            assessment_type=assessment_type,
+            *args, **kwargs,
+        )
+
+        if assessment_type == 'esm':
+            df_new_codes = pd.concat([
+                self.mapping[['New_code', 'Region']],
+                self.technology_compositions[['New_code', 'Region']],
+            ])
+        else:
+            df_new_codes = self.mapping[['New_code', 'Region']]
+
         code_to_region_dict = dict(zip(df_new_codes['New_code'], df_new_codes['Region']))
         impact_scores['Region'] = impact_scores.apply(lambda x: code_to_region_dict[x['New_code']], axis=1)
         if contrib_analysis is not None:

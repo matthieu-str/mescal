@@ -694,71 +694,79 @@ def _aggregate_direct_emissions_activities(
             (activities_subject_to_double_counting.Name == tech)
             & (activities_subject_to_double_counting.Type == 'Operation')
         ]
-        old_act = [i for i in esm_db.db_as_list if i['name'] == f'{tech}, Operation'][0]
 
-        if (
-                (len(activities) == 1)
-                & (activities.iloc[0]['Amount'] == 1.0)
-                & (activities.iloc[0]['Activity code'] == old_act['code'])
-                ):
-            act = [i for i in direct_emissions_db if i['code'] == activities.iloc[0]['Activity code']][0]
-            act['name'] = f'{tech}, Operation'
-            for exc in act['exchanges']:
-                if exc['type'] == 'production':
-                    exc['name'] = f'{tech}, Operation'
-                    exc['database'] = esm_direct_emissions_db_name
-                    if 'input' in exc:
-                        exc['input'] = (esm_direct_emissions_db_name, exc['input'][1])
-                if 'output' in exc:
-                    exc['output'] = (esm_direct_emissions_db_name, exc['output'][1])
+        old_act_list = [i for i in esm_db.db_as_list if i['name'] == f'{tech}, Operation']  # there can be several, e.g., for multi-regional ESM
 
-        else:
-            exchanges = [
-                {
-                    "amount": 1,
-                    "name": f'{tech}, Operation',
-                    "product": old_act['reference product'],
-                    "location": old_act['location'],
-                    "database": esm_direct_emissions_db_name,
-                    "code": old_act['code'],
-                    "type": "production",
-                    "unit": old_act['unit'],
-                }
-            ]
-            for exc_code, exc_amount in activities[['Activity code', 'Amount']].itertuples(index=False, name=None):
-                exc_act = [i for i in direct_emissions_db if i['code'] == exc_code][0]
+        for old_act in old_act_list:
 
-                if exc_code == old_act['code'] and exc_amount == 1.0:  # main activity: we add biosphere flows (if any)
-                     for exc in exc_act['exchanges']:
-                         if exc['type'] == 'production':
-                             continue  # the production flow has already been included
-                         if 'output' in exc:
-                             exc['output'] = (esm_direct_emissions_db_name, exc['output'][1])
-                         exchanges.append(exc)
+            if self.multi_regional:
+                activities_reg = activities[activities['Region'] == old_act['location']]
+            else:
+                activities_reg = activities
 
-                else:  # next levels in the process tree
-                    new_exc = {
-                        "name": exc_act['name'],
-                        "product": exc_act['reference product'],
-                        "location": exc_act['location'],
-                        "unit": exc_act['unit'],
-                        "amount": exc_amount,
+            if (
+                    (len(activities_reg) == 1)
+                    & (activities_reg.iloc[0]['Amount'] == 1.0)
+                    & (activities_reg.iloc[0]['Activity code'] == old_act['code'])
+                    ):
+                act = [i for i in direct_emissions_db if i['code'] == activities_reg.iloc[0]['Activity code']][0]
+                act['name'] = f'{tech}, Operation'
+                for exc in act['exchanges']:
+                    if exc['type'] == 'production':
+                        exc['name'] = f'{tech}, Operation'
+                        exc['database'] = esm_direct_emissions_db_name
+                        if 'input' in exc:
+                            exc['input'] = (esm_direct_emissions_db_name, exc['input'][1])
+                    if 'output' in exc:
+                        exc['output'] = (esm_direct_emissions_db_name, exc['output'][1])
+
+            else:
+                exchanges = [
+                    {
+                        "amount": 1,
+                        "name": f'{tech}, Operation',
+                        "product": old_act['reference product'],
+                        "location": old_act['location'],
                         "database": esm_direct_emissions_db_name,
-                        "code": exc_code,
-                        "type": "technosphere",
+                        "code": old_act['code'],
+                        "type": "production",
+                        "unit": old_act['unit'],
                     }
-                    exchanges.append(new_exc)
+                ]
+                for exc_code, exc_amount in activities_reg[['Activity code', 'Amount']].itertuples(index=False, name=None):
+                    exc_act = [i for i in direct_emissions_db if i['code'] == exc_code][0]
 
-            new_act = {
-                "name": f'{tech}, Operation',
-                "reference product": old_act['reference product'],
-                "location": old_act['location'],
-                "code": old_act['code'],
-                "unit": old_act['unit'],
-                "database": esm_direct_emissions_db_name,
-                "exchanges": exchanges,
-            }
-            direct_emissions_db.append(new_act)  # add new activity
+                    if exc_code == old_act['code'] and exc_amount == 1.0:  # main activity: we add biosphere flows (if any)
+                         for exc in exc_act['exchanges']:
+                             if exc['type'] == 'production':
+                                 continue  # the production flow has already been included
+                             if 'output' in exc:
+                                 exc['output'] = (esm_direct_emissions_db_name, exc['output'][1])
+                             exchanges.append(exc)
+
+                    else:  # next levels in the process tree
+                        new_exc = {
+                            "name": exc_act['name'],
+                            "product": exc_act['reference product'],
+                            "location": exc_act['location'],
+                            "unit": exc_act['unit'],
+                            "amount": exc_amount,
+                            "database": esm_direct_emissions_db_name,
+                            "code": exc_code,
+                            "type": "technosphere",
+                        }
+                        exchanges.append(new_exc)
+
+                new_act = {
+                    "name": f'{tech}, Operation',
+                    "reference product": old_act['reference product'],
+                    "location": old_act['location'],
+                    "code": old_act['code'],
+                    "unit": old_act['unit'],
+                    "database": esm_direct_emissions_db_name,
+                    "exchanges": exchanges,
+                }
+                direct_emissions_db.append(new_act)  # add new activity
 
     return Database(db_as_list=direct_emissions_db)
 
