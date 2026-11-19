@@ -483,10 +483,11 @@ class ESM:
             # Check if there is no missing data in the lifetime file
             components_list = [item for comp in self.technology_compositions.Components for item in comp]
             main_tech_list = list(self.technology_compositions.Name.unique())
+            tech_list = list(mapping[mapping.Type.isin(['Construction', 'Decommission'])].Name.unique())
             tech_with_no_lca_lt = list(lifetime[lifetime.LCA.isnull()].Name)
             tech_with_no_esm_lt = list(lifetime[lifetime.ESM.isnull()].Name)
-            tech_with_no_lca_lt_warning = [tech for tech in tech_with_no_lca_lt if tech not in main_tech_list]
-            tech_with_no_esm_lt_error = [tech for tech in tech_with_no_esm_lt if tech not in components_list]
+            tech_with_no_lca_lt_warning = [tech for tech in tech_with_no_lca_lt if tech not in main_tech_list and tech in tech_list]
+            tech_with_no_esm_lt_error = [tech for tech in tech_with_no_esm_lt if tech not in components_list and tech in tech_list]
             if len(tech_with_no_lca_lt_warning) > 0:
                 no_warning = False
                 self.logger.warning(
@@ -1610,7 +1611,7 @@ class MultiRegionalESM(ESM):
             self.esm_location = region
 
             super().connect_esm_results_to_database(
-                create_new_db=True,
+                create_new_db=create_new_db,
                 write_database=False,
                 locations=locations[region] if locations is not None else [region],
                 new_db_name=new_db_name,
