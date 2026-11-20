@@ -167,7 +167,8 @@ class ESM:
         model_pivot = self.model.pivot(index='Name', columns='Flow', values='Amount').reset_index()
         model_pivot.fillna(0, inplace=True)
         mapping_op = pd.merge(mapping_op, model_pivot, on='Name', how='left')
-        mapping_op['CONSTRUCTION'] = mapping_op.shape[0] * [0]
+        mapping_op['CONSTRUCTION'] = 0
+        mapping_op['DECOMMISSION'] = 0
         mapping_op = self._add_technology_specifics(mapping_op)
         return mapping_op
 
