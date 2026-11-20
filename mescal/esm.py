@@ -1410,7 +1410,7 @@ class MultiRegionalESM(ESM):
             self.best_loc_in_ranking = {}
             self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
 
-            self.logger.info(f"Creating datasets for region {region}")
+            self.logger.info(f"Creating datasets for region {region}" + (f" in {self.year}" if self.year is not None else ""))
             # create the ESM database for the current region
             esm_db = super().create_esm_database(
                 return_database=True,

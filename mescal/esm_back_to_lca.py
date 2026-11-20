@@ -88,7 +88,8 @@ def create_new_database_with_esm_results(
     perform_d_c = []
 
     # Create the new LCI datasets from the ESM results
-    self.logger.info(f"Creating new LCI datasets from the ESM results for {self.esm_location}...")
+    self.logger.info(f"Creating new LCI datasets from the ESM results for {self.esm_location}"
+                     + (f" in {self.year}..." if self.year is not None else "..."))
     for row in tqdm(flows.itertuples(index=False), total=len(flows)):
 
         original_activity_prod = row.Product
