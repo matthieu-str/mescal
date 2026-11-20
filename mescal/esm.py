@@ -1350,15 +1350,15 @@ class MultiRegionalESM(ESM):
     ):
         super().__init__(
             esm_location=esm_locations[0],
-            accepted_locations=accepted_locations[esm_locations[0]],
-            locations_ranking=locations_ranking[esm_locations[0]],
+            accepted_locations=accepted_locations[esm_locations[0]] if accepted_locations is not None else [esm_locations[0]],
+            locations_ranking=locations_ranking[esm_locations[0]] if locations_ranking is not None else [esm_locations[0], 'RoW', 'GLO'],
             *args,
             **kwargs,
         )
 
         self.esm_locations = esm_locations
-        self.accepted_locations = accepted_locations
-        self.locations_ranking = locations_ranking
+        self.accepted_locations = accepted_locations if accepted_locations is not None else {esm_loc: [esm_loc] for esm_loc in esm_locations}
+        self.locations_ranking = locations_ranking if accepted_locations is not None else {esm_loc: [esm_loc, 'RoW', 'GLO'] for esm_loc in esm_locations}
         self.multi_regional = True
 
     def change_location_mapping_file(self):
@@ -1911,6 +1911,10 @@ class PathwayESM(ESM):
         list_contrib_analysis_time_steps = []
         list_req_technosphere_time_steps = []
 
+        if 'Current_code' not in self.mapping.columns:
+            self.main_database = sum([i['main_database'] for i in self.time_steps])
+            self._get_original_code()
+
         # Store the original ESM variable values
         original_esm_db_name = self.esm_db_name
         mapping_all_time_steps = self.mapping.copy()
@@ -1960,7 +1964,8 @@ class PathwayESM(ESM):
             impact_scores['Year'] = self.year
 
             if self.operation_metrics_for_all_time_steps:
-                impact_scores = impact_scores.merge(self.mapping[['New_code', 'Year']], on='New_code', suffixes=('', '_inst'))
+                impact_scores = impact_scores.merge(self.mapping[['New_code', 'Year']], on='New_code', how='left', suffixes=('', '_inst'))
+                impact_scores['Year_inst'] = impact_scores['Year_inst'].fillna(self.year).astype(int)  # compositions are not in the mapping
                 # impact_scores['Name'] = impact_scores.apply(
                 #     lambda x: f'{x["Name"]} ({x["Year_inst"]})' if x["Year_inst"] < x["Year"] else x["Name"], axis=1)
 
