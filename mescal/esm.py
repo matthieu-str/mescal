@@ -1878,6 +1878,29 @@ class PathwayESM(ESM):
 
         return all_esm_databases
 
+    def _add_direct_emissions_of_previous_time_steps(
+            self,
+            list_df_time_steps: list[pd.DataFrame],
+    ) -> list[pd.DataFrame]:
+        """
+        Add, to each time step, the direct emissions metrics of the technologies installed in previous time steps. They
+        are the ones computed for the installation year, as direct emissions do not depend on the background.
+
+        :param list_df_time_steps: list of direct emissions dataframes (one per time step, in chronological order) with
+            the 'Year' and 'Year_inst' columns
+        :return: list of dataframes including the direct emissions of technologies installed in previous time steps
+        """
+        list_df_all_time_steps = []
+
+        for i, df in enumerate(list_df_time_steps):  # i is the time step of installation
+            list_df_all_time_steps.append(df)
+            for time_step in self.time_steps[i+1:]:  # time steps in which the technologies are still operating
+                df_next_time_step = df.copy()
+                df_next_time_step['Year'] = time_step['year']  # 'Year_inst' remains the installation year
+                list_df_all_time_steps.append(df_next_time_step)
+
+        return list_df_all_time_steps
+
     def compute_impact_scores(
             self,
             esm_db_name: str = None,
@@ -1900,6 +1923,8 @@ class PathwayESM(ESM):
             self.esm_db_name += f'_{self.year}'
         self.results_path_file += f'{self.year}/'
 
+        direct_emissions = kwargs.get('assessment_type', 'esm') == 'direct emissions'
+
         for i in range(len(self.time_steps)):
 
             time_step = self.time_steps[i]
@@ -1920,7 +1945,9 @@ class PathwayESM(ESM):
             else:
                 self.main_database_name = self.main_database.db_names
 
-            if self.operation_metrics_for_all_time_steps:
+            if self.operation_metrics_for_all_time_steps and not direct_emissions:
+                # for direct emissions, there is no need to include previous time steps: they are unchanged as they
+                # only account for the foreground emissions
                 self.mapping = mapping_all_time_steps[
                     (mapping_all_time_steps['Year'] == self.year)
                     | ((mapping_all_time_steps['Year'] < self.year) & (mapping_all_time_steps['Type'] == 'Operation'))
@@ -1958,6 +1985,12 @@ class PathwayESM(ESM):
             if df_req_technosphere is not None:
                 df_req_technosphere['Year'] = self.year
                 list_req_technosphere_time_steps.append(df_req_technosphere)
+
+        if self.operation_metrics_for_all_time_steps and direct_emissions:
+            # Direct emissions only depend on the foreground, which remains the same after installation: the direct
+            # emissions of the technologies installed in previous time steps are the ones of their installation year
+            list_impact_scores_time_steps = self._add_direct_emissions_of_previous_time_steps(list_impact_scores_time_steps)
+            list_contrib_analysis_time_steps = self._add_direct_emissions_of_previous_time_steps(list_contrib_analysis_time_steps)
 
         impact_scores = pd.concat(list_impact_scores_time_steps, ignore_index=True)
 
