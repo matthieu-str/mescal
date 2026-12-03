@@ -3,6 +3,7 @@ import pytest
 from mescal.modify_inventory import *
 from mescal.database import Database
 from mescal.filesystem_constants import BW_PROJECT_NAME
+from tests.constants import BIOSPHERE_DB_NAME, IMAGE_DB_NAME, ECOINVENT_DB_NAME
 
 dummy_esm_db = [
     {
@@ -27,18 +28,18 @@ dummy_esm_db = [
                 "name": "heat production, natural gas, at industrial furnace >100kW",
                 "product": "heat, district or industrial, natural gas",
                 "location": "RoW",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 5.4,
                 "unit": "megajoule",
                 "code": "586243df1b3c97d5fea56c408f3fcdef",
-                "input": ("ecoinvent-3.9.1-cutoff", "586243df1b3c97d5fea56c408f3fcdef")
+                "input": (ECOINVENT_DB_NAME, "586243df1b3c97d5fea56c408f3fcdef")
             },
             {
                 "name": "Carbon dioxide, non-fossil",
                 "categories": ("natural resource", "in air"),
-                "database": "biosphere3",
-                "input": ("biosphere3", "eba59fd6-f37e-41dc-9ca3-c7ea22d602c7"),
+                "database": BIOSPHERE_DB_NAME,
+                "input": (BIOSPHERE_DB_NAME, "eba59fd6-f37e-41dc-9ca3-c7ea22d602c7"),
                 "amount": 1,
                 "type": "biosphere",
                 "unit": "kilogram",
@@ -67,18 +68,18 @@ dummy_esm_db = [
                 "name": "market for passenger car, diesel",
                 "product": "passenger car, diesel",
                 "location": "GLO",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 5e-6,
                 "unit": "unit",
                 "code": "94ce79023f7075e5579a8e2984d5059e",
-                "input": ('ecoinvent-3.9.1-cutoff', '94ce79023f7075e5579a8e2984d5059e')
+                "input": (ECOINVENT_DB_NAME, '94ce79023f7075e5579a8e2984d5059e')
             },
             {
                 "name": "Carbon dioxide, fossil",
                 "categories": ("air",),
-                "database": "biosphere3",
-                "input": ("biosphere3", "349b29d1-3e58-4c66-98b9-9d1a076efd2e"),
+                "database": BIOSPHERE_DB_NAME,
+                "input": (BIOSPHERE_DB_NAME, "349b29d1-3e58-4c66-98b9-9d1a076efd2e"),
                 "amount": 0.20,
                 "type": "biosphere",
                 "unit": "kilogram",
@@ -86,8 +87,8 @@ dummy_esm_db = [
             {
                 "name": "Carbon dioxide, fossil",
                 "categories": ('air', 'urban air close to ground'),
-                "database": "biosphere3",
-                "input": ('biosphere3', 'f9749677-9c9f-4678-ab55-c607dfdc2cb9'),
+                "database": BIOSPHERE_DB_NAME,
+                "input": (BIOSPHERE_DB_NAME, 'f9749677-9c9f-4678-ab55-c607dfdc2cb9'),
                 "amount": 0.30,
                 "type": "biosphere",
                 "unit": "kilogram",
@@ -95,8 +96,8 @@ dummy_esm_db = [
             {
                 "name": "Carbon monoxide, fossil",
                 "categories": ("air",),
-                "database": "biosphere3",
-                "input": ('biosphere3', 'ba2f3f82-c93a-47a5-822a-37ec97495275'),
+                "database": BIOSPHERE_DB_NAME,
+                "input": (BIOSPHERE_DB_NAME, 'ba2f3f82-c93a-47a5-822a-37ec97495275'),
                 "amount": 0.10,
                 "type": "biosphere",
                 "unit": "kilogram",
@@ -122,7 +123,7 @@ def test_change_dac_biogenic_carbon_flow():
     assert len(biosphere_flows) == 1
     assert biosphere_flows[0].as_dict()['name'] == 'Carbon dioxide, fossil'
     assert biosphere_flows[0].as_dict()['categories'] == ('air',)
-    assert biosphere_flows[0].as_dict()['input'] == ('biosphere3', '349b29d1-3e58-4c66-98b9-9d1a076efd2e')
+    assert biosphere_flows[0].as_dict()['input'] == (BIOSPHERE_DB_NAME, '349b29d1-3e58-4c66-98b9-9d1a076efd2e')
     assert biosphere_flows[0].as_dict()['amount'] == -1.0
 
     change_fossil_carbon_flows_of_biofuels(db_name="dummy_esm_db_dac",
@@ -160,12 +161,12 @@ def test_change_dac_biogenic_carbon_flow():
     assert carbon_mono_fossil.as_dict()['amount'] == 0.10 * (1 - 0.80)
     assert carbon_mono_non_fossil.as_dict()['amount'] == 0.10 * 0.80
 
-    assert carbon_dio_fossil_air.as_dict()['input'] == ('biosphere3', '349b29d1-3e58-4c66-98b9-9d1a076efd2e')
-    assert carbon_dio_non_fossil_air.as_dict()['input'] == ('biosphere3', 'eba59fd6-f37e-41dc-9ca3-c7ea22d602c7')
-    assert carbon_dio_fossil_urban.as_dict()['input'] == ('biosphere3', 'f9749677-9c9f-4678-ab55-c607dfdc2cb9')
-    assert carbon_dio_non_fossil_urban.as_dict()['input'] == ('biosphere3', '73ed05cc-9727-4abf-9516-4b5c0fe54a16')
-    assert carbon_mono_fossil.as_dict()['input'] == ('biosphere3', 'ba2f3f82-c93a-47a5-822a-37ec97495275')
-    assert carbon_mono_non_fossil.as_dict()['input'] == ('biosphere3', '2cb2333c-1599-46cf-8435-3dffce627524')
+    assert carbon_dio_fossil_air.as_dict()['input'] == (BIOSPHERE_DB_NAME, '349b29d1-3e58-4c66-98b9-9d1a076efd2e')
+    assert carbon_dio_non_fossil_air.as_dict()['input'] == (BIOSPHERE_DB_NAME, 'eba59fd6-f37e-41dc-9ca3-c7ea22d602c7')
+    assert carbon_dio_fossil_urban.as_dict()['input'] == (BIOSPHERE_DB_NAME, 'f9749677-9c9f-4678-ab55-c607dfdc2cb9')
+    assert carbon_dio_non_fossil_urban.as_dict()['input'] == (BIOSPHERE_DB_NAME, '73ed05cc-9727-4abf-9516-4b5c0fe54a16')
+    assert carbon_mono_fossil.as_dict()['input'] == (BIOSPHERE_DB_NAME, 'ba2f3f82-c93a-47a5-822a-37ec97495275')
+    assert carbon_mono_non_fossil.as_dict()['input'] == (BIOSPHERE_DB_NAME, '2cb2333c-1599-46cf-8435-3dffce627524')
 
 
 @pytest.mark.tags("requires_ecoinvent")
