@@ -932,13 +932,13 @@ class ESM:
         db_as_list = self.main_database.db_as_list
         db_as_dict_code = self.main_database.db_as_dict_code
 
-        for i in range(len(mapping_type)):
+        for row in mapping_type.itertuples(index=False):
             ds = self._create_new_activity(
-                name=mapping_type['Name'].iloc[i],
+                name=row.Name,
                 act_type=act_type,
-                current_code=mapping_type['Current_code'].iloc[i],
-                new_code=mapping_type['New_code'].iloc[i],
-                database_name=mapping_type['Database'].iloc[i],
+                current_code=row.Current_code,
+                new_code=row.New_code,
+                database_name=row.Database,
                 db_as_dict_code=db_as_dict_code,
             )
             db_as_list.append(ds)
@@ -1404,6 +1404,25 @@ class PathwayESM(ESM):
 
         self.mapping = pd.concat(list_mapping_time_steps, ignore_index=True)  # Concatenate all mappings
         self.mapping.drop_duplicates(inplace=True)  # Remove duplicates for the current time step
+
+        list_model_year = []
+        list_lifetime_year = []
+        for time_step in time_steps:
+            if 'model' in time_step:
+                model_year = time_step['model'].copy()
+            else:
+                model_year = self.model.copy()
+            model_year['Year'] = time_step['year']
+            list_model_year.append(model_year)
+
+            if 'lifetime' in time_step:
+                lifetime_year = time_step['lifetime'].copy()
+            else:
+                lifetime_year = self.model.copy()
+            lifetime_year['Year'] = time_step['year']
+            list_lifetime_year.append(lifetime_year)
+        self.model_all_time_steps = pd.concat(list_model_year, ignore_index=True)
+        self.lifetime_all_time_steps = pd.concat(list_lifetime_year, ignore_index=True)
 
     def change_location_mapping_file(self) -> None:
 
