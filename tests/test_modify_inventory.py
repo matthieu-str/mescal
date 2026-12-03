@@ -112,7 +112,7 @@ def test_change_dac_biogenic_carbon_flow():
     bd.projects.set_current(BW_PROJECT_NAME)
     Database(db_as_list=dummy_esm_db).write_to_brightway("dummy_esm_db_dac")
 
-    change_dac_biogenic_carbon_flow("dummy_esm_db_dac", "DAC_LT, Operation")
+    change_dac_biogenic_carbon_flow("dummy_esm_db_dac", "DAC_LT, Operation", biosphere_db_name=BIOSPHERE_DB_NAME)
 
     act = [i for i in bd.Database("dummy_esm_db_dac").search("DAC_LT, Operation", limit=1000) if (
         ("DAC_LT, Operation" == i.as_dict()['name'])
@@ -129,7 +129,8 @@ def test_change_dac_biogenic_carbon_flow():
     change_fossil_carbon_flows_of_biofuels(db_name="dummy_esm_db_dac",
                                            activity_name="CAR_BIODIESEL, Operation",
                                            activity_code="00002",
-                                           biogenic_ratio=0.80)
+                                           biogenic_ratio=0.80,
+                                           biosphere_db_name=BIOSPHERE_DB_NAME)
 
     act_car = [i for i in bd.Database("dummy_esm_db_dac").search("CAR_BIODIESEL, Operation", limit=1000) if (
         ("CAR_BIODIESEL, Operation" == i.as_dict()['name'])
