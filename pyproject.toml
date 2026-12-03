@@ -33,7 +33,7 @@ dependencies = [
     # You can add version requirements like "foo>2.0"
     "wurst==0.4",
     "pandas<3",
-    "brightway2",
+    "brightway25",
     "plotly",
     "matplotlib",
     "seaborn",
