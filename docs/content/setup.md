@@ -2,6 +2,8 @@
 
 This guide walks you through setting up your Brightway project using Activity Browser, preparing it for use with _mescal_. We provide Jupyter notebooks for each step, available on the [_mescal_ GitHub repository](https://github.com/matthieu-str/mescal/tree/master/dev).
 
+> **Note:** from version 2.0.0, _mescal_ requires a Brightway 2.5 project.
+
 > **Questions or issues?** Please file an [issue](https://github.com/matthieu-str/mescal/issues) along with a detailed description or contact the _mescal_ maintainers (for example, at matthieu.souttre@polymtl.ca)
 
 ---
@@ -113,7 +115,7 @@ git clone https://github.com/matthieu-str/Regiopremise.git
 
 ### Prerequisites
 
-- A Brightway2 project with a **Premise-generated** ecoinvent database
+- A Brightway project (Brightway 2.5 from _mescal_ 2.0.0) with a **Premise-generated** ecoinvent database
 - Trade data from [Zenodo](https://doi.org/10.5281/zenodo.11583814)
 
 **📓 Notebook:** [demo.ipynb](https://github.com/matthieu-str/Regiopremise/blob/master/doc/demo.ipynb)
