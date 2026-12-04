@@ -866,39 +866,34 @@ class MultiLCA(object):
         self.func_units = cs['inv']
         self.methods = cs['ia']
         fu_all = self.all
-        self.lca = bc.LCA(demand=fu_all, method=self.methods[0], log_config=log_config)
+        demands = {k[1]: {bd.get_activity(k).id: 1} for k in fu_all}  # name = ESM code
+        _, data_objs, remapping = bd.prepare_lca_inputs(demands=[{k: 1} for k in fu_all])
+        data_objs += [bd.Method(m).datapackage() for m in self.methods]
+        self.lca = bc.MultiLCA(demands, {'impact_categories': self.methods}, data_objs, log_config=log_config)
+        self.lca.lci()
+        self.lca.lcia()
 
-        self.lca.lci(factorize=True)
-        self.method_matrices = []
-        self.results = np.zeros((len(self.func_units), len(self.methods)))
-
-        for method in self.methods:
-            self.lca.switch_method(method)
-            self.method_matrices.append(self.lca.characterization_matrix)
+        scores = self.lca.scores
+        self.results = np.array([[scores[(m, n)] for m in self.methods] for n in demands])
 
         ### LOCAL references for speed inside loop (avoid attribute lookups)
         lca = self.lca
-        reverse_dict = lca.reverse_dict()
-        ra, rp, rb = reverse_dict
+        rb = lca.dicts.biosphere.reversed
+        ra = lca.dicts.activity.reversed
         methods = self.methods
-        method_matrices = self.method_matrices
 
-        for row, func_unit in tqdm(enumerate(self.func_units)):
-
-            lca.redo_lci(func_unit)
+        for row, (fu_name, func_unit) in tqdm(enumerate(zip(demands, self.func_units))):
 
             if req_technosphere:
-                req_tech = pd.Series(np.multiply(lca.supply_array, lca.technosphere_matrix.diagonal()), lca.product_dict)
+                req_tech = pd.Series(np.multiply(lca.supply_arrays[fu_name], lca.technosphere_matrix.diagonal()), pd.MultiIndex.from_tuples([remapping['product'][lca.dicts.product.reversed[i]] for i in range(len(lca.dicts.product))]))
                 req_tech.name = list(func_unit.keys())[0][1]  # use the activity code as the column name (ESM database always)
                 req_tech_list.append(req_tech)
 
-            for col, cf_matrix in enumerate(method_matrices):
-                lca.characterization_matrix = cf_matrix
-                lca.lcia_calculation()
-                self.results[row, col] = lca.score
+            for col in range(len(methods)):
+                char_inv = lca.characterized_inventories[(methods[col], fu_name)]
 
                 if contribution_analysis in ['emissions', 'both']:
-                    flow_scores = np.asarray(lca.characterized_inventory.sum(axis=1)).ravel()
+                    flow_scores = np.asarray(char_inv.sum(axis=1)).ravel()
                     sorted_flows = ca.sort_array(flow_scores, limit=limit, limit_type=limit_type)
 
                     act = list(fu_all.keys())[row]
@@ -918,7 +913,7 @@ class MultiLCA(object):
                         ])
 
                 if contribution_analysis in ['processes', 'both']:
-                    process_scores = np.asarray(lca.characterized_inventory.sum(axis=0)).ravel()
+                    process_scores = np.asarray(char_inv.sum(axis=0)).ravel()
                     sorted_processes = ca.sort_array(process_scores, limit=limit, limit_type=limit_type)
 
                     act = list(fu_all.keys())[row]
