@@ -270,21 +270,27 @@ def normalize_lca_metrics(
 
             # Declare the LCA indicators values
             for row in R_scaled.itertuples(index=False):
+                region = f"'{row.Region}'," if self.multi_regional else ""  # region name in case of multi-regional ESM
+
                 # Declaring the LCIA parameters
                 if self.pathway:
                     if self.operation_metrics_for_all_time_steps:
                         f.write(
                             f"let {metric_type}_{_short_name_ds_type(row.Type)}['YEAR_{row.Year}',"
-                            f"'YEAR_{row.Year_inst}','{row.Abbrev}','{row.Name}'] "
-                            f":= {row.Value_norm}; #{norm_unit} {row.Unit}\n")
+                            f"'YEAR_{row.Year_inst}',{region}'{row.Abbrev}','{row.Name}'] "
+                            f":= {row.Value_norm}; #{norm_unit} {row.Unit}\n"
+                        )
                     else:
                         f.write(
-                            f"let {metric_type}_{_short_name_ds_type(row.Type)}['YEAR_{row.Year}',"
+                            f"let {metric_type}_{_short_name_ds_type(row.Type)}['YEAR_{row.Year}',{region}"
                             f"'{row.Abbrev}','{row.Name}'] := {row.Value_norm}; "
-                            f"#{norm_unit} {row.Unit}\n")
+                            f"#{norm_unit} {row.Unit}\n"
+                        )
                 else:
-                    f.write(f"let {metric_type}_{_short_name_ds_type(row.Type)}['{row.Abbrev}','{row.Name}'] "
-                            f":= {row.Value_norm}; #{norm_unit} {row.Unit}\n")
+                    f.write(
+                        f"let {metric_type}_{_short_name_ds_type(row.Type)}[{region}'{row.Abbrev}','{row.Name}'] "
+                        f":= {row.Value_norm}; #{norm_unit} {row.Unit}\n"
+                    )
 
         if not skip_normalization:
             # To come back to the original values, we save the maximum value of each unit

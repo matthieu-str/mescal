@@ -7,6 +7,8 @@ __all__ = (
     # esm.py
     "ESM",
     "PathwayESM",
+    "MultiRegionalESM",
+    "MultiRegionalPathwayESM",
 
     # database.py
     "Database",
@@ -39,7 +41,7 @@ __all__ = (
 __version__ = "1.2.5"
 
 from .database import Database, Dataset
-from .esm import ESM, PathwayESM
+from .esm import ESM, PathwayESM, MultiRegionalESM, MultiRegionalPathwayESM
 from .plot import Plot
 from .utils import *
 from .change_ecoinvent import *

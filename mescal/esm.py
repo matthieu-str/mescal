@@ -36,7 +36,7 @@ class ESM:
             technology_compositions: pd.DataFrame = None,
             results_path_file: str = 'results/',
             tech_specifics: pd.DataFrame = None,
-            regionalize_foregrounds: str or list[str] = None,
+            regionalize_foregrounds: str | list[str] = None,
             accepted_locations: list[str] = None,
             esm_location: str = 'GLO',
             locations_ranking: list[str] = None,
@@ -152,6 +152,7 @@ class ESM:
         self.added_decom_to_input_data = False
         self.missing_construction_flow = None
         self.missing_input_flow_dict = None
+        self.multi_regional = False
 
 
     def __repr__(self):
@@ -166,7 +167,8 @@ class ESM:
         model_pivot = self.model.pivot(index='Name', columns='Flow', values='Amount').reset_index()
         model_pivot.fillna(0, inplace=True)
         mapping_op = pd.merge(mapping_op, model_pivot, on='Name', how='left')
-        mapping_op['CONSTRUCTION'] = mapping_op.shape[0] * [0]
+        mapping_op['CONSTRUCTION'] = 0
+        mapping_op['DECOMMISSION'] = 0
         mapping_op = self._add_technology_specifics(mapping_op)
         return mapping_op
 
@@ -303,13 +305,13 @@ class ESM:
 
         if self.efficiency is not None:
             self.efficiency = self.efficiency[self.efficiency.Name.isin(mapping_names)].reset_index(drop=True)
-        if len(self.efficiency) == 0:
-            self.efficiency = None
+            if len(self.efficiency) == 0:
+                self.efficiency = None
 
         if self.lifetime is not None:
             self.lifetime = self.lifetime[self.lifetime.Name.isin(mapping_names)].reset_index(drop=True)
-        if len(self.lifetime) == 0:
-            self.lifetime = None
+            if len(self.lifetime) == 0:
+                self.lifetime = None
 
         if self.technology_compositions is not None:
             self.technology_compositions = self.technology_compositions[
@@ -482,10 +484,11 @@ class ESM:
             # Check if there is no missing data in the lifetime file
             components_list = [item for comp in self.technology_compositions.Components for item in comp]
             main_tech_list = list(self.technology_compositions.Name.unique())
+            tech_list = list(mapping[mapping.Type.isin(['Construction', 'Decommission'])].Name.unique())
             tech_with_no_lca_lt = list(lifetime[lifetime.LCA.isnull()].Name)
             tech_with_no_esm_lt = list(lifetime[lifetime.ESM.isnull()].Name)
-            tech_with_no_lca_lt_warning = [tech for tech in tech_with_no_lca_lt if tech not in main_tech_list]
-            tech_with_no_esm_lt_error = [tech for tech in tech_with_no_esm_lt if tech not in components_list]
+            tech_with_no_lca_lt_warning = [tech for tech in tech_with_no_lca_lt if tech not in main_tech_list and tech in tech_list]
+            tech_with_no_esm_lt_error = [tech for tech in tech_with_no_esm_lt if tech not in components_list and tech in tech_list]
             if len(tech_with_no_lca_lt_warning) > 0:
                 no_warning = False
                 self.logger.warning(
@@ -583,13 +586,17 @@ class ESM:
         if write_database is False and return_database is False:
             raise ValueError('Please set either return_database or write_database to True.')
 
-        if write_database is False and len(self.tech_specifics) > 0:
+        if write_database is False and len(self.tech_specifics) > 0 and not self.multi_regional:
             self.logger.warning('Some of the changes from tech_specifics.csv will not be applied as the ESM database '
                                 'will not be written to brightway (write_database is False).')
 
         if self.regionalize_foregrounds != [] and self.locations_ranking is None:
             raise ValueError("Please provide a locations ranking (locations_ranking) for the foreground regionalization "
                              "process")
+
+        # Adding the Location column if it is missing
+        if 'Location' not in self.mapping.columns:
+            self.change_location_mapping_file()
 
         # Adding current code to the mapping file
         self.mapping['Current_code'] = self.mapping.apply(lambda row: self.main_database.get_code(
@@ -978,6 +985,8 @@ class ESM:
 
         if act_type in self.regionalize_foregrounds:
             new_act = self._regionalize_activity_foreground(act=new_act)
+        else:
+            new_act['comment'] = f'This LCI dataset is a copy from {new_act["location"]}. ' + new_act.get('comment', '')
 
         return new_act
 
@@ -1202,10 +1211,9 @@ class ESM:
         :return: None (updates the mapping DataFrame)
         """
         esm_db_name = self.esm_db_name
-        if self.esm_db is not None:
-            esm_db = self.esm_db
-        else:
-            esm_db = Database(esm_db_name)
+        if self.esm_db is None:
+            self.esm_db = Database(esm_db_name)
+        esm_db = self.esm_db
         esm_db_as_dict_name = esm_db.db_as_dict_name
         if self.operation_metrics_for_all_time_steps:
             self.mapping['New_code'] = self.mapping.apply(
@@ -1243,7 +1251,7 @@ class ESM:
             return self.esm_db.db_as_dict_name[(
                 f"{row['Name']}, {row['Type']}",
                 row['Product'],
-                row['Location'],
+                row['Location'] if not self.multi_regional else self.esm_location,
                 self.esm_db_name,
             )]['code']
 
@@ -1292,18 +1300,19 @@ class ESM:
                 else:
                     raise ValueError(f"Year of the following row is greater than the current year {self.year}: {row}")
         else:
+            location = row['Location'] if not self.multi_regional else self.esm_location
             if row['Year'] == self.year:
                 return esm_db_as_dict_name[(
                     f"{row['Name']}, {row['Type']}",
                     row['Product'],
-                    row['Location'],
+                    location,
                     self.esm_db_name,
                 )]['code']
             elif row['Year'] < self.year:
                 return esm_db_as_dict_name[(
                     f"{row['Name']}, {row['Type']} ({row['Year']})",
                     row['Product'],
-                    row['Location'],
+                    location,
                     self.esm_db_name,
                 )]['code']
             else:
@@ -1324,6 +1333,292 @@ def is_transport(row: pd.Series, mobility_list: list[str]) -> int:
         return -1
     else:
         return 0
+
+
+class MultiRegionalESM(ESM):
+    """
+    The MultiRegionalESM class inherits from the ESM class and is used to create the ESM databases, impact score
+    dataframes, .dat files, etc. corresponding to the different regions of a multi-regional ESM.
+    """
+
+    def __init__(
+            self,
+            esm_locations: list[str] = None,
+            accepted_locations: dict[str, list[str]] = None,
+            locations_ranking: dict[str, list[str]] = None,
+            *args, **kwargs
+    ):
+        super().__init__(
+            esm_location=esm_locations[0],
+            accepted_locations=accepted_locations[esm_locations[0]] if accepted_locations is not None else [esm_locations[0]],
+            locations_ranking=locations_ranking[esm_locations[0]] if locations_ranking is not None else [esm_locations[0], 'RoW', 'GLO'],
+            *args,
+            **kwargs,
+        )
+
+        self.esm_locations = esm_locations
+        self.accepted_locations = accepted_locations if accepted_locations is not None else {esm_loc: [esm_loc] for esm_loc in esm_locations}
+        self.locations_ranking = locations_ranking if accepted_locations is not None else {esm_loc: [esm_loc, 'RoW', 'GLO'] for esm_loc in esm_locations}
+        self.multi_regional = True
+
+    def change_location_mapping_file(self):
+        accepted_locations_all_regions = self.accepted_locations
+        locations_ranking_all_regions = self.locations_ranking
+        list_mapping_all_regions = []
+        for region in self.esm_locations:
+            self.esm_location = region
+            self.accepted_locations = accepted_locations_all_regions[region]
+            self.locations_ranking = locations_ranking_all_regions[region]
+            self.best_loc_in_ranking = {}
+            super().change_location_mapping_file()
+            mapping_copy = self.mapping.copy()
+            mapping_copy['Region'] = region
+            list_mapping_all_regions.append(mapping_copy)
+
+        self.mapping = pd.concat(list_mapping_all_regions)
+        self.accepted_locations = accepted_locations_all_regions
+        self.locations_ranking = locations_ranking_all_regions
+
+    def create_esm_database(
+            self,
+            return_database: bool = False,
+            write_database: bool = True,
+            *args, **kwargs
+    ) -> Database | None:
+
+        if write_database is False and len(self.tech_specifics) > 0:
+            self.logger.warning('Some of the changes from tech_specifics.csv will not be applied as the ESM database '
+                                'will not be written to brightway (write_database is False).')
+
+        all_esm_databases = Database(db_as_list=[])
+
+        # Store the original ESM variable values
+        original_results_path_file = self.results_path_file
+        accepted_locations_all_regions = self.accepted_locations
+        locations_ranking_all_regions = self.locations_ranking
+        if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
+            self.change_location_mapping_file()
+        mapping_all_regions = self.mapping
+
+        for region in self.esm_locations:  # Iterate over all regions
+
+            # Update the ESM variable values for the current region
+            self.results_path_file = f'{original_results_path_file}{region}/'
+            self.esm_location = region
+            self.accepted_locations = accepted_locations_all_regions[region]
+            self.locations_ranking = locations_ranking_all_regions[region]
+            self.best_loc_in_ranking = {}
+            self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
+
+            self.logger.info(f"Creating datasets for region {region}" + (f" in {self.year}" if self.year is not None else ""))
+            # create the ESM database for the current region
+            esm_db = super().create_esm_database(
+                return_database=True,
+                write_database=False,
+                *args, **kwargs
+            )
+
+            # Change the dataset locations to the current region
+            mapping = self.mapping
+            for act in esm_db.db_as_list:
+                if (
+                        (act['name'].split(', ')[0] in list(mapping['Name'].unique()))
+                        & (act['name'].split(', ')[1] in ['Operation', 'Construction', 'Decommission', 'Resource'])
+                ):  # if act is an ESM technology/resource
+                    prod_flow = Dataset(act).get_production_flow()
+                    act['location'] = region
+                    prod_flow['location'] = region
+                    act['comment'] = f'ESM region: {region}. ' + act.get('comment', '')
+
+            all_esm_databases += esm_db  # concatenate all ESM databases created for each region
+
+        # Restore the original ESM variable values
+        self.results_path_file = original_results_path_file
+        self.accepted_locations = accepted_locations_all_regions
+        self.locations_ranking = locations_ranking_all_regions
+        self.mapping = mapping_all_regions
+
+        if write_database:
+            self.logger.info("Starting to write database")
+            t1_mod_inv = time.time()
+
+            all_esm_databases.write_to_brightway(self.esm_db_name)
+
+            # Modify the written database according to the tech_specifics.csv file
+            self._modify_written_activities(db=all_esm_databases)
+
+            t2_mod_inv = time.time()
+            self.logger.info(f"Database written in {round(t2_mod_inv - t1_mod_inv, 1)} seconds")
+
+        if return_database:
+            if write_database:
+                all_esm_databases = Database(db_names=self.esm_db_name)  # accounts for modifications from tech_specifics.csv file
+
+            return all_esm_databases
+
+    def _get_new_code(self) -> None:
+
+        mapping_all_regions = self.mapping
+        list_mapping_all_regions = []
+
+        for region in self.esm_locations:  # Iterate over all regions
+
+            # Update the ESM variable values for the current region
+            self.esm_location = region
+            self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
+
+            super()._get_new_code()
+            list_mapping_all_regions.append(self.mapping)
+
+        self.mapping = pd.concat(list_mapping_all_regions)
+
+    def compute_impact_scores(self, assessment_type: str = 'esm', *args, **kwargs):
+
+        if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
+            self.change_location_mapping_file()
+
+        if 'Region' not in self.technology_compositions.columns:
+            self.technology_compositions = self.technology_compositions.merge(pd.DataFrame({'Region': self.esm_locations}), how='cross')
+
+        list_df_activities_subject_to_double_counting = []
+        for region in self.esm_locations:
+            df = pd.read_csv(f"{self.results_path_file}{region}/activities_subject_to_double_counting.csv")
+            df['Region'] = region
+            list_df_activities_subject_to_double_counting.append(df)
+        self.df_activities_subject_to_double_counting = pd.concat(list_df_activities_subject_to_double_counting)
+
+        impact_scores, contrib_analysis, df_req_technosphere = super().compute_impact_scores(
+            assessment_type=assessment_type,
+            *args, **kwargs,
+        )
+
+        if assessment_type == 'esm':
+            df_new_codes = pd.concat([
+                self.mapping[['New_code', 'Region']],
+                self.technology_compositions[['New_code', 'Region']],
+            ])
+        else:
+            df_new_codes = self.mapping[['New_code', 'Region']]
+
+        code_to_region_dict = dict(zip(df_new_codes['New_code'], df_new_codes['Region']))
+        impact_scores['Region'] = impact_scores.apply(lambda x: code_to_region_dict[x['New_code']], axis=1)
+        if contrib_analysis is not None:
+            contrib_analysis['act_region'] = contrib_analysis.apply(lambda x: code_to_region_dict[x['act_code']], axis=1)
+        if df_req_technosphere is not None:
+            df_req_technosphere['Region'] = df_req_technosphere.apply(lambda x: code_to_region_dict[x['New_code']], axis=1)
+
+        return impact_scores, contrib_analysis, df_req_technosphere
+
+    def create_new_database_with_esm_results(
+            self,
+            esm_results: pd.DataFrame,
+            return_database: bool = False,
+            write_database: bool = True,
+            *args, **kwargs
+    ) -> Database | None:
+
+        if return_database is False and write_database is False:
+            raise ValueError('The new database should be either returned or written.')
+
+        all_esm_results_databases = Database(db_as_list=[])
+
+        # Store the original ESM variable values
+        esm_results_db_name = self.esm_results_db_name
+        original_results_path_file = self.results_path_file
+        accepted_locations_all_regions = self.accepted_locations
+        locations_ranking_all_regions = self.locations_ranking
+        if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
+            self.change_location_mapping_file()
+        if 'New_code' not in self.mapping.columns:
+            self._get_new_code()
+        if 'Current_code' not in self.mapping.columns:
+            self._get_original_code()
+        mapping_all_regions = self.mapping.copy()
+
+        for region in self.esm_locations:  # Iterate over all regions
+
+            # Update the ESM variable values for the current region
+            self.results_path_file = f'{original_results_path_file}{region}/'
+            self.esm_location = region
+            self.accepted_locations = accepted_locations_all_regions[region]
+            self.locations_ranking = locations_ranking_all_regions[region]
+            self.best_loc_in_ranking = {}
+            self.mapping = mapping_all_regions[mapping_all_regions['Region'] == region]
+
+            # Those will be loaded in the methods
+            self.efficiency_differences_report = None
+            self.df_flows_set_to_zero = None
+            self.double_counting_removal_amount = None
+
+            # create the ESM database for the current region
+            esm_results_db = super().create_new_database_with_esm_results(
+                return_database=True,
+                write_database=False,
+                esm_results=esm_results[esm_results['Region'] == region],
+                *args, **kwargs
+            )
+
+            # Change the dataset locations to the current region
+            for act in esm_results_db.db_as_list:
+                prod_flow = Dataset(act).get_production_flow()
+                act['location'] = region
+                prod_flow['location'] = region
+                act['comment'] = f'ESM region: {region}. ' + act.get('comment', '')
+
+            all_esm_results_databases += esm_results_db  # concatenate all databases created for each region
+
+        # Restore the original ESM variable values
+        self.results_path_file = original_results_path_file
+        self.accepted_locations = accepted_locations_all_regions
+        self.locations_ranking = locations_ranking_all_regions
+        self.mapping = mapping_all_regions
+
+        if write_database:
+            all_esm_results_databases.write_to_brightway(esm_results_db_name)
+            self.logger.info("Relinking the energy flows of the ESM results database to itself...")
+            self.connect_esm_results_to_database(
+                create_new_db=False,
+                esm_results_db_name=esm_results_db_name,
+                specific_db_name=esm_results_db_name,
+            )
+
+        if write_database:
+            # Modifies the written database according to specifications in tech_specifics.csv
+            self._modify_written_activities(db=all_esm_results_databases, db_type='esm results')
+        else:
+            self.logger.info('The techs_specifics.csv file has not been applied because the database has not been written.')
+
+        if return_database:
+            if write_database:
+                all_esm_results_databases = Database(esm_results_db_name)  # accounts for modifications from tech_specifics.csv file
+
+            return all_esm_results_databases
+
+    def connect_esm_results_to_database(
+            self,
+            create_new_db: bool = False,
+            write_database: bool = False,
+            locations: dict[str, str] = None,
+            new_db_name: str = None,
+            *args, **kwargs
+    ) -> None:
+
+        for region in self.esm_locations:
+            self.esm_location = region
+
+            super().connect_esm_results_to_database(
+                create_new_db=create_new_db,
+                write_database=False,
+                locations=locations[region] if locations is not None else [region],
+                new_db_name=new_db_name,
+                *args, ** kwargs
+            )
+
+        if new_db_name is None and create_new_db is True:
+            new_db_name = self.main_database.db_names + f'_with_esm_results'
+
+        if create_new_db and write_database:
+            self.main_database.write_to_brightway(new_db_name)  # Write the new database
 
 
 class PathwayESM(ESM):
@@ -1602,6 +1897,29 @@ class PathwayESM(ESM):
 
         return all_esm_databases
 
+    def _add_direct_emissions_of_previous_time_steps(
+            self,
+            list_df_time_steps: list[pd.DataFrame],
+    ) -> list[pd.DataFrame]:
+        """
+        Add, to each time step, the direct emissions metrics of the technologies installed in previous time steps. They
+        are the ones computed for the installation year, as direct emissions do not depend on the background.
+
+        :param list_df_time_steps: list of direct emissions dataframes (one per time step, in chronological order) with
+            the 'Year' and 'Year_inst' columns
+        :return: list of dataframes including the direct emissions of technologies installed in previous time steps
+        """
+        list_df_all_time_steps = []
+
+        for i, df in enumerate(list_df_time_steps):  # i is the time step of installation
+            list_df_all_time_steps.append(df)
+            for time_step in self.time_steps[i+1:]:  # time steps in which the technologies are still operating
+                df_next_time_step = df.copy()
+                df_next_time_step['Year'] = time_step['year']  # 'Year_inst' remains the installation year
+                list_df_all_time_steps.append(df_next_time_step)
+
+        return list_df_all_time_steps
+
     def compute_impact_scores(
             self,
             esm_db_name: str = None,
@@ -1611,6 +1929,10 @@ class PathwayESM(ESM):
         list_impact_scores_time_steps = []
         list_contrib_analysis_time_steps = []
         list_req_technosphere_time_steps = []
+
+        if 'Current_code' not in self.mapping.columns:
+            self.main_database = sum([i['main_database'] for i in self.time_steps])
+            self._get_original_code()
 
         # Store the original ESM variable values
         original_esm_db_name = self.esm_db_name
@@ -1624,6 +1946,8 @@ class PathwayESM(ESM):
             self.esm_db_name += f'_{self.year}'
         self.results_path_file += f'{self.year}/'
 
+        direct_emissions = kwargs.get('assessment_type', 'esm') == 'direct emissions'
+
         for i in range(len(self.time_steps)):
 
             time_step = self.time_steps[i]
@@ -1634,7 +1958,8 @@ class PathwayESM(ESM):
             if 'lifetime' in time_step:
                 self.lifetime = time_step['lifetime']
             self.results_path_file = self.results_path_file.replace(str(self.year), str(time_step['year']))
-            self.df_activities_subject_to_double_counting = pd.read_csv(f"{self.results_path_file}activities_subject_to_double_counting.csv")
+            if not self.multi_regional:  # in multi-regional ESMs, files are read for each region in MultiRegionalESM
+                self.df_activities_subject_to_double_counting = pd.read_csv(f"{self.results_path_file}activities_subject_to_double_counting.csv")
 
             self.year = time_step['year']
             self.main_database = time_step['main_database']
@@ -1643,7 +1968,9 @@ class PathwayESM(ESM):
             else:
                 self.main_database_name = self.main_database.db_names
 
-            if self.operation_metrics_for_all_time_steps:
+            if self.operation_metrics_for_all_time_steps and not direct_emissions:
+                # for direct emissions, there is no need to include previous time steps: they are unchanged as they
+                # only account for the foreground emissions
                 self.mapping = mapping_all_time_steps[
                     (mapping_all_time_steps['Year'] == self.year)
                     | ((mapping_all_time_steps['Year'] < self.year) & (mapping_all_time_steps['Type'] == 'Operation'))
@@ -1656,7 +1983,8 @@ class PathwayESM(ESM):
             impact_scores['Year'] = self.year
 
             if self.operation_metrics_for_all_time_steps:
-                impact_scores = impact_scores.merge(self.mapping[['New_code', 'Year']], on='New_code', suffixes=('', '_inst'))
+                impact_scores = impact_scores.merge(self.mapping[['New_code', 'Year']], on='New_code', how='left', suffixes=('', '_inst'))
+                impact_scores['Year_inst'] = impact_scores['Year_inst'].fillna(self.year).astype(int)  # compositions are not in the mapping
                 # impact_scores['Name'] = impact_scores.apply(
                 #     lambda x: f'{x["Name"]} ({x["Year_inst"]})' if x["Year_inst"] < x["Year"] else x["Name"], axis=1)
 
@@ -1681,6 +2009,12 @@ class PathwayESM(ESM):
             if df_req_technosphere is not None:
                 df_req_technosphere['Year'] = self.year
                 list_req_technosphere_time_steps.append(df_req_technosphere)
+
+        if self.operation_metrics_for_all_time_steps and direct_emissions:
+            # Direct emissions only depend on the foreground, which remains the same after installation: the direct
+            # emissions of the technologies installed in previous time steps are the ones of their installation year
+            list_impact_scores_time_steps = self._add_direct_emissions_of_previous_time_steps(list_impact_scores_time_steps)
+            list_contrib_analysis_time_steps = self._add_direct_emissions_of_previous_time_steps(list_contrib_analysis_time_steps)
 
         impact_scores = pd.concat(list_impact_scores_time_steps, ignore_index=True)
 
@@ -1737,21 +2071,32 @@ class PathwayESM(ESM):
             self.esm_db_name = self.esm_db_name.replace(str(self.year), str(time_step['year']))
             self.esm_results_db_name = self.esm_results_db_name.replace(str(self.year), str(time_step['year']))
             self.results_path_file = self.results_path_file.replace(str(self.year), str(time_step['year']))
-            self.double_counting_removal_amount = pd.read_csv(f'{self.results_path_file}double_counting_removal.csv')
+
+            # Those will be loaded in the methods
+            self.efficiency_differences_report = None
+            self.df_flows_set_to_zero = None
+            self.double_counting_removal_amount = None
 
             self.year = time_step['year']
-            self.model = time_step['model']
+            if 'model' in time_step:
+                self.model = time_step['model']
             if 'main_database_name' in time_step:
                 self.main_database_name = time_step['main_database_name']
             else:
                 self.main_database_name = self.main_database.db_names
 
-            df_flows_set_to_zero = pd.read_csv(f'{self.results_path_file}removed_flows_list.csv')
-            df_flows_set_to_zero['Year'] = self.year
+            if self.multi_regional:  # in multi-regional ESMs, files are read for each region in MultiRegionalESM
+                df_flows_set_to_zero = None
+            else:
+                df_flows_set_to_zero = pd.read_csv(f'{self.results_path_file}removed_flows_list.csv')
+                df_flows_set_to_zero['Year'] = self.year
 
             if self.operation_metrics_for_all_time_steps:
-                self.df_flows_set_to_zero = pd.concat([self.df_flows_set_to_zero, df_flows_set_to_zero],
-                                                      ignore_index=True)
+                if not self.multi_regional:  # in multi-regional ESMs, files are read for each region in MultiRegionalPathwayESM
+                    self.df_flows_set_to_zero = pd.concat(
+                        [self.df_flows_set_to_zero, df_flows_set_to_zero],
+                        ignore_index=True,
+                    )
                 self.main_database += time_step['main_database']
                 self.esm_db += Database(db_names=self.esm_db_name)
                 self.mapping = mapping_all_time_steps[
@@ -1830,3 +2175,138 @@ class PathwayESM(ESM):
         # Restore the original ESM variable values
         self.mapping = mapping_all_time_steps
         self.esm_results_db_name = original_esm_results_db_name
+
+
+class MultiRegionalPathwayESM(PathwayESM, MultiRegionalESM):
+    """
+    The MultiRegionalPathwayESM class inherits from the PathwayESM and MultiRegionalESM classes and is used to create
+    the ESM databases, impact score dataframes, .dat files, etc. corresponding to all time steps and all regions of a
+    multi-regional pathway ESM. Time steps are the outer loop (PathwayESM) and regions are the inner loop
+    (MultiRegionalESM): one ESM database is created per time step, and it contains the datasets of all regions. Results
+    are saved in results_path_file/year/region/. Impact scores dataframes have both a 'Year' and a 'Region' column.
+
+    The initialization arguments are the ones of the PathwayESM class (time_steps, operation_metrics_for_all_time_steps)
+    and of the MultiRegionalESM class (esm_locations, accepted_locations, locations_ranking), on top of the ones of the
+    ESM class.
+    """
+
+    def __init__(
+            self,
+            *args, **kwargs
+    ):
+        super().__init__(*args, **kwargs)
+
+        # Efficiency dataframe of each region, with the efficiency ratios of the previous time steps
+        self.efficiency_per_region = {}
+
+    def _add_locations_and_regions_to_mapping(self) -> None:
+        """
+        Add the Location and Region columns to the mapping file (if missing) for all time steps at once. This avoids
+        calling the change_location_mapping_file method within the loops over time steps and regions, where the mapping
+        file only contains the current time step.
+
+        :return: None (updates the mapping DataFrame)
+        """
+        if 'Location' not in self.mapping.columns or 'Region' not in self.mapping.columns:
+            self.change_location_mapping_file()
+
+    def create_esm_database(
+            self,
+            *args, **kwargs
+    ) -> Database | None:
+
+        self._add_locations_and_regions_to_mapping()
+
+        return super().create_esm_database(*args, **kwargs)
+
+    def compute_impact_scores(
+            self,
+            *args, **kwargs
+    ) -> tuple[pd.DataFrame, pd.DataFrame | None, pd.DataFrame | None]:
+
+        self._add_locations_and_regions_to_mapping()
+
+        return super().compute_impact_scores(*args, **kwargs)
+
+    def create_new_database_with_esm_results(
+            self,
+            *args, **kwargs
+    ) -> Database | None:
+
+        self._add_locations_and_regions_to_mapping()
+
+        self.efficiency_per_region = {}  # each region starts again from the original efficiency dataframe
+
+        return super().create_new_database_with_esm_results(*args, **kwargs)
+
+    def _correct_esm_and_lca_efficiency_differences(
+            self,
+            return_efficiency_report: bool = False,
+            write_efficiency_report: bool = True,
+            db_type: str = 'esm',
+    ) -> None | pd.DataFrame:
+        """
+        With operation metrics for all time steps, the efficiency correction of the ESM results database adds the
+        efficiency ratios of each time step as new columns of self.efficiency. As these ratios differ between regions,
+        each region has its own efficiency dataframe, which is kept in self.efficiency_per_region from one time step to
+        the next. See the ESM class for the description of the arguments.
+        """
+
+        if db_type != 'esm results' or not self.operation_metrics_for_all_time_steps:
+            return super()._correct_esm_and_lca_efficiency_differences(
+                return_efficiency_report=return_efficiency_report,
+                write_efficiency_report=write_efficiency_report,
+                db_type=db_type,
+            )
+
+        original_efficiency = self.efficiency
+        self.efficiency = self.efficiency_per_region.get(self.esm_location, original_efficiency).copy()
+
+        efficiency_report = super()._correct_esm_and_lca_efficiency_differences(
+            return_efficiency_report=return_efficiency_report,
+            write_efficiency_report=write_efficiency_report,
+            db_type=db_type,
+        )
+
+        self.efficiency_per_region[self.esm_location] = self.efficiency  # efficiency ratios up to the current year
+        self.efficiency = original_efficiency
+
+        return efficiency_report
+
+    def _correct_esm_and_lca_capacity_factor_differences(
+            self,
+            esm_results: pd.DataFrame,
+            name_capacity_factor_difference_file: str,
+            write_cp_report: bool = True,
+    ) -> None:
+        """
+        In pathway ESMs, the capacity factor correction needs the removed flows with a 'Year' column, for all the years
+        up to the current one when operation metrics for all time steps are used. They are read here for the current
+        region. See the ESM class for the description of the arguments.
+        """
+
+        if self.operation_metrics_for_all_time_steps:
+            years = [year for year in self.list_of_years if year <= self.year]
+        else:
+            years = [self.year]
+
+        results_path_all_time_steps = Path(self.results_path_file).parents[1]  # results_path_file is .../year/region/
+
+        list_df_flows_set_to_zero = []
+        for year in years:
+            df_flows_set_to_zero = pd.read_csv(
+                results_path_all_time_steps / str(year) / self.esm_location / 'removed_flows_list.csv'
+            )
+            df_flows_set_to_zero['Year'] = year
+            list_df_flows_set_to_zero.append(df_flows_set_to_zero)
+
+        original_df_flows_set_to_zero = self.df_flows_set_to_zero
+        self.df_flows_set_to_zero = pd.concat(list_df_flows_set_to_zero, ignore_index=True)
+
+        super()._correct_esm_and_lca_capacity_factor_differences(
+            esm_results=esm_results,
+            name_capacity_factor_difference_file=name_capacity_factor_difference_file,
+            write_cp_report=write_cp_report,
+        )
+
+        self.df_flows_set_to_zero = original_df_flows_set_to_zero

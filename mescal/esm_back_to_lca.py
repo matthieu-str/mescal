@@ -46,7 +46,7 @@ def create_new_database_with_esm_results(
     :return: database of the ESM results if return_database is True, else None
     """
 
-    if return_database is False and write_database is False:
+    if return_database is False and write_database is False and not self.multi_regional:
         raise ValueError('The new database should be either returned or written.')
 
     if harmonize_capacity_factor_with_esm and remove_background_construction_flows:
@@ -80,11 +80,16 @@ def create_new_database_with_esm_results(
     esm_results_db_name = self.esm_results_db_name
     flows = mapping[mapping.Type == 'Flow']
 
+    if len(flows) == 0:
+        raise ValueError("There are no flows in the mapping file. Please add them, they are the types of datasets "
+                         "from which new markets are derived.")
+
     already_done = []
     perform_d_c = []
 
     # Create the new LCI datasets from the ESM results
-    self.logger.info("Creating new LCI datasets from the ESM results...")
+    self.logger.info(f"Creating new LCI datasets from the ESM results for {self.esm_location}"
+                     + (f" in {self.year}..." if self.year is not None else "..."))
     for row in tqdm(flows.itertuples(index=False), total=len(flows)):
 
         original_activity_prod = row.Product
@@ -207,10 +212,6 @@ def create_new_database_with_esm_results(
             specific_db_name=esm_results_db_name,
         )
 
-    if return_database:
-        self.main_database = self.main_database - esm_results_db
-        return esm_results_db
-
     self.main_database = self.main_database - esm_results_db
 
     if write_database:
@@ -219,10 +220,17 @@ def create_new_database_with_esm_results(
     else:
         self.logger.info('The techs_specifics.csv file has not been applied because the database has not been written.')
 
+    if return_database:
+        if write_database:
+            esm_results_db = Database(esm_results_db_name)  # accounts for modifications from tech_specifics.csv file
+
+        return esm_results_db
+
 
 def connect_esm_results_to_database(
         self,
         create_new_db: bool = False,
+        write_database: bool = False,
         new_db_name: str = None,
         specific_db_name: str = None,
         locations: list[str] or str = None,
@@ -233,6 +241,8 @@ def connect_esm_results_to_database(
 
     :param create_new_db: if True, create a new database connected to the ESM results database. If False, directly
         modifies the main database.
+    :param write_database: if create_new_db is True, then write_database decides whether to write that new database or
+        not in the brightway project.
     :param new_db_name: name of the new database if create_new_db is True
     :param specific_db_name: if you want to connect another database than the main database
     :param locations: list of locations to be considered for connection with the ESM results database.
@@ -242,7 +252,7 @@ def connect_esm_results_to_database(
     :return: None (copies and/or modifies the main database)
     """
 
-    if create_new_db is True:
+    if create_new_db:
         if isinstance(self.main_database.db_names, list) & (len(self.main_database.db_names) > 1):
             raise ValueError('The main database should contain only one database.')
         elif isinstance(self.main_database.db_names, list) & (len(self.main_database.db_names) == 1):
@@ -420,7 +430,7 @@ def connect_esm_results_to_database(
         # Injecting local variables into the instance variables
         self.main_database.db_as_list = db_as_list
 
-    if create_new_db:
+    if create_new_db and write_database:
         # Write the new database
         new_db = Database(db_as_list=db_as_list)
         new_db = new_db - esm_results_db

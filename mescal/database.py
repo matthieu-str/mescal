@@ -209,6 +209,12 @@ class Database:
     def __add__(self, other):
         return Database(db_as_list=self.db_as_list + other.db_as_list)
 
+    def __radd__(self, other):
+        # sum() starts with 0, so handle that case
+        if other == 0:
+            return self
+        return self.__add__(other)
+
     def __sub__(self, other):
         return Database(db_as_list=[i for i in self.db_as_list if i not in other.db_as_list])
 
