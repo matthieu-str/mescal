@@ -5,7 +5,7 @@ import pandas as pd
 import ast
 import numpy as np
 from tqdm import tqdm
-from .utils import random_code, expand_impact_category_levels
+from .utils import random_code, expand_impact_category_levels, impact_category_matches_method
 from .database import Database
 from .contribution_analysis import ABContributionAnalysis
 
@@ -675,7 +675,11 @@ def _get_impact_categories(methods: list[str]) -> list[str]:
     """
     all_cat = []
     for method in methods:
-        cat = [i for i in bd.methods if i[0] == method]
+        # Methods can be namespaced (bw25 default, e.g., ('ecoinvent-3.9.1', 'EF v3.1', ...)) or not
+        # (e.g., ('EF v3.1', ...)). Namespaced matches are tried first, as they are the bw25 default.
+        cat = [i for i in bd.methods if impact_category_matches_method(i, method, namespaced=True)]
+        if len(cat) == 0:
+            cat = [i for i in bd.methods if impact_category_matches_method(i, method, namespaced=False)]
         if len(cat) == 0:
             raise ValueError(f'The LCIA method {method} is not available in your brightway project')
         all_cat.extend(cat)

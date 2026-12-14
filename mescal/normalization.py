@@ -2,7 +2,7 @@ import pandas as pd
 import ast
 from pathlib import Path
 import bw2data as bd
-from .utils import _short_name_ds_type
+from .utils import _short_name_ds_type, impact_category_matches_method
 
 
 def from_str_to_tuple(df: pd.DataFrame, col: str) -> pd.DataFrame:
@@ -39,7 +39,7 @@ def restrict_lcia_metrics(
     :return: dataframe containing the LCA metrics for the specified LCIA method
     """
 
-    df = df[df.apply(lambda x: x.Impact_category[0] in lcia_methods, axis=1)]
+    df = df[df.apply(lambda x: any(impact_category_matches_method(x.Impact_category, m) for m in lcia_methods), axis=1)]
 
     if specific_lcia_categories is not None:
         df = df[df.apply(lambda x: x.Impact_category[-1] in specific_lcia_categories, axis=1)]
