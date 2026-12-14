@@ -48,6 +48,7 @@ class ESM:
             esm_end_use_demands: list[str] = None,
             remove_double_counting_to: list[str] = None,
             extract_eol_from_construction: bool = False,
+            carbon_content: pd.DataFrame = None,
     ):
         """
         Initialize the ESM database creation
@@ -89,6 +90,8 @@ class ESM:
             'Construction', 'Decommission', and/or 'Resource'. Default is ['Operation'].
         :param extract_eol_from_construction: if True, the end-of-life flows are set to zero in the construction
             dataset, and they are used to build the decommission dataset of the technology.
+        :param: carbon_content: carbon content of the flows of the ESM. If provided, carbon imbalance issues will be
+            solved.
         """
 
         # set up logging tool
@@ -133,12 +136,14 @@ class ESM:
         self.esm_end_use_demands = esm_end_use_demands if esm_end_use_demands is not None else []
         self.remove_double_counting_to = remove_double_counting_to if remove_double_counting_to is not None else ['Operation']
         self.extract_eol_from_construction = extract_eol_from_construction
+        self.carbon_content = carbon_content
 
         # Initialize attributes used within mescal
         self.df_flows_set_to_zero = None
         self.double_counting_removal_amount = None
         self.df_activities_subject_to_double_counting = None
         self.esm_results_db_name = self.esm_db_name + '_results'
+        self.biosphere_db = None
         self.pathway = False
         self.operation_metrics_for_all_time_steps = False
         self.year = None
@@ -285,6 +290,7 @@ class ESM:
     from .normalization import normalize_lca_metrics
     from .generate_lcia_obj_ampl import generate_mod_file_ampl
     from .decommission import _add_decommission_datasets
+    from .carbon_balance import _solve_carbon_balance
 
     def clean_inputs(self) -> None:
         """
@@ -336,6 +342,7 @@ class ESM:
         lifetime = self.lifetime
         techno_compositions = self.technology_compositions
         tech_specifics = self.tech_specifics
+        carbon_content = self.carbon_content
 
         no_warning = True
 
@@ -361,6 +368,7 @@ class ESM:
             'lifetime': lifetime,
             'tech_specifics': tech_specifics,
             'technology_compositions': techno_compositions,
+            'carbon_content': carbon_content,
         }
 
         try:
@@ -552,6 +560,30 @@ class ESM:
                 f"(this will not be a problem in the workflow): {sorted(set_sub_techs_not_in_mapping)}"
             )
 
+        # Check if all ESM flows are in the carbon_content file
+        if carbon_content is not None:
+            flows_list = list(mapping[mapping.Type == 'Flow'].Name.unique())
+            exceptions = list(tech_specifics[tech_specifics.Specifics == 'No carbon balance'].Name.unique())
+            flows_in_carbon_content = list(carbon_content.Flow.unique())
+            missing_flows = [i for i in flows_list if i not in flows_in_carbon_content and i not in exceptions]
+            if len(missing_flows) > 0:
+                no_warning = False
+                self.logger.warning(f"List of flows can are in the mapping file but not in the carbon_content file. "
+                                    f"Their carbon content will be ignored: {missing_flows}")
+
+            carbon_emission_flows = [
+                'Carbon dioxide, fossil',
+                'Carbon dioxide, biogenic',
+                'Carbon monoxide, fossil',
+                'Carbon monoxide, biogenic',
+                'Methane, fossil',
+                'Methane, biogenic',
+            ]
+            missing_carbon_flows = [i for i in carbon_emission_flows if i not in flows_in_carbon_content]
+            if len(missing_carbon_flows) > 0:
+                no_warning = False
+                self.logger.warning(f'The following carbon flows are missing from your carbon_content dataframe: {missing_carbon_flows}')
+
         if no_warning:
             self.logger.info("All input checks passed successfully.")
 
@@ -593,6 +625,24 @@ class ESM:
         if self.regionalize_foregrounds != [] and self.locations_ranking is None:
             raise ValueError("Please provide a locations ranking (locations_ranking) for the foreground regionalization "
                              "process")
+
+        if self.carbon_content is not None:
+            carbon_emission_flows = [
+                'Carbon dioxide, fossil',
+                'Carbon dioxide, biogenic',
+                'Carbon monoxide, fossil',
+                'Carbon monoxide, biogenic',
+                'Methane, fossil',
+                'Methane, biogenic',
+            ]
+
+            missing_carbon_flows = [i for i in carbon_emission_flows if i not in self.carbon_content.Flow.unique()]
+            if len(missing_carbon_flows) > 0:
+                raise ValueError(f'The following carbon flows are missing from your carbon_content dataframe: {missing_carbon_flows}')
+
+            missing_carbon_types = self.carbon_content[(self.carbon_content.carbon_content != 0) & self.carbon_content.Type.isna()]
+            if len(missing_carbon_types) > 0:
+                raise ValueError(f'A carbon type must be added to the following flows: {missing_carbon_types.Flow.unique()}')
 
         # Adding the Location column if it is missing
         if 'Location' not in self.mapping.columns:
@@ -855,10 +905,16 @@ class ESM:
         if self.efficiency is not None:
             self.logger.info("Starting to correct efficiency differences")
             t1_eff = time.time()
-            if self.efficiency is not None:
-                self._correct_esm_and_lca_efficiency_differences()
+            self._correct_esm_and_lca_efficiency_differences()
             t2_eff = time.time()
             self.logger.info(f"Efficiency differences corrected in {round(t2_eff - t1_eff, 1)} seconds")
+
+        if self.carbon_content is not None:
+            self.logger.info("Starting to solve the carbon balance")
+            t1_cb = time.time()
+            self._solve_carbon_balance()
+            t2_cb = time.time()
+            self.logger.info(f"Carbon balance solved in {round(t2_cb - t1_cb, 1)} seconds")
 
         if write_double_counting_removal_reports:
             Path(self.results_path_file).mkdir(parents=True, exist_ok=True)  # Create the folder if it does not exist
