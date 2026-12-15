@@ -6,15 +6,29 @@ def _solve_carbon_balance(
         self,
         write_carbon_balance_report: bool = True,
         return_carbon_balance_report: bool = False,
+        co2_flows: list[str] = None,
 ) -> pd.DataFrame | None:
     """
     This method aims to correct the potential carbon imbalances occurring during the ESM-LCA coupling. The balance is
     evaluated between the input and output flows contained in the model file, associated with carbon content values
-    given in the carbon_content file, and the direct carbon emissions (CO2, CO, and CH4). When an imbalance is detected,
-    a CO2 flow is added (positive or negative) to correct it. As a safeguard, cumulated carbon emissions should stay
-    positive.
+    given in the carbon_content file, and the direct carbon emissions (CO2, CO, and CH4). For each technology and
+    carbon type (fossil or biogenic), the direct carbon emissions are set to the amount of carbon that leaves the
+    process without being in a product:
+    - the CO and CH4 emissions are scaled with the carbon of the non-CO2 inputs (e.g., fuels), keeping the CO2/CO/CH4
+      ratios of the existing emissions of the LCI dataset (both carbon types together),
+    - the CO2 emissions close the balance, which accounts for captured, stored or leaked CO2 (CO2 flows).
+    Correction flows (positive or negative) are added to the first layer of the LCI dataset. Emissions cannot become
+    negative. For technologies with a biogenic carbon input or a CO2 input in the ESM, the carbon uptakes of the LCI
+    dataset ('Carbon dioxide, in air', 'Carbon dioxide, non-fossil, resource correction', and negative emissions) are
+    set to zero, as they are double counted with the ESM flows.
 
-    :return: a pandas dataframe summarizing the CO2 correction flows that have been added to LCI datasets.
+    :param write_carbon_balance_report: if True, the report is written in the results folder
+    :param return_carbon_balance_report: if True, the report is returned
+    :param co2_flows: ESM flows of CO2 used as a product, i.e., CO2 consumed by a process (input) or captured/stored
+        CO2 (output). They are accounted in the carbon balance like other inputs and products, but are never
+        emissions. Any imbalance they cause (e.g., storage leak, losses in CO2 conversion) is corrected with CO2 only,
+        not with CO or CH4. Default: flows of the carbon_content file starting with 'CO2'.
+    :return: a pandas dataframe summarizing the correction flows that have been added to LCI datasets.
     """
     # Store frequently accessed instance variables in local variables inside a method if they don't need to be modified
     mapping = self.mapping
@@ -22,7 +36,8 @@ def _solve_carbon_balance(
     if self.df_activities_subject_to_double_counting is None:
         self.df_activities_subject_to_double_counting = pd.read_csv(f"{self.results_path_file}activities_subject_to_double_counting.csv")
     activities_subject_to_double_counting = self.df_activities_subject_to_double_counting
-    esm_db = self.esm_db
+    db_dict_code = self.main_database.db_as_dict_code
+    esm_db_name = self.esm_db_name
     model = self.model
     carbon_content = self.carbon_content
     biosphere_db_name = self.biosphere_db_name
@@ -31,7 +46,9 @@ def _solve_carbon_balance(
     biosphere_db = self.biosphere_db
     df_tech_specifics = self.tech_specifics
 
-    no_carbon_balance_list = list(df_tech_specifics[df_tech_specifics.Specifics == 'No carbon balance'].Name)
+    no_carbon_balance_list = list(df_tech_specifics[df_tech_specifics.Specifics.isin([
+        'No carbon balance', 'No double-counting removal',
+    ])].Name)
 
     carbon_emission_flows = [  # we only consider carbon emissions from CO2, CO, and CH4
         'Carbon dioxide, fossil',
@@ -42,9 +59,62 @@ def _solve_carbon_balance(
         'Methane, biogenic',
     ]
 
+    if co2_flows is None:
+        co2_flows = [i for i in carbon_content.Flow.unique() if str(i).startswith('CO2')]
+        self.logger.warning(
+            'By default, the flows starting with "CO2" in the carbon_content file are considered as ESM flows of CO2 '
+            'used as a product, i.e., CO2 consumed by a process (input) or captured/stored CO2 (output). Flows of emitted '
+            'CO2 can simply be removed from the carbon_content file.')
+
+    # Species and biosphere flow used for correction flows, for each carbon emission flow of the balance
+    carbon_emission_species = {
+        'Carbon dioxide, fossil': ('CO2', 'Carbon dioxide, fossil'),
+        'Carbon dioxide, biogenic': ('CO2', 'Carbon dioxide, non-fossil'),
+        'Carbon monoxide, fossil': ('CO', 'Carbon monoxide, fossil'),
+        'Carbon monoxide, biogenic': ('CO', 'Carbon monoxide, non-fossil'),
+        'Methane, fossil': ('CH4', 'Methane, fossil'),
+        'Methane, biogenic': ('CH4', 'Methane, non-fossil'),
+    }
+
+    missing_carbon_flows = [i for i in carbon_emission_flows if i not in carbon_content.Flow.unique()]
+    if len(missing_carbon_flows) > 0:
+        raise ValueError(
+            f'The following carbon flows are missing from your carbon_content dataframe: {missing_carbon_flows}')
+
+    carbon_content_dict = dict(zip(carbon_content.Flow, carbon_content.carbon_content))
+
+    missing_carbon_types = carbon_content[
+        (carbon_content.carbon_content != 0) & carbon_content.Type.isna()]
+    if len(missing_carbon_types) > 0:
+        raise ValueError(f'A carbon type must be added to the following flows: {missing_carbon_types.Flow.unique()}')
+
+    all_carbon_types = list(self.carbon_content[(self.carbon_content.carbon_content != 0)].Type.unique())
+    wrong_carbon_types = [i for i in all_carbon_types if i not in ['Fossil', 'Biogenic', 'Both']]
+    if len(wrong_carbon_types) > 0:
+        raise ValueError(f'The "Type" column of the carbon_content dataframe can only contain "Fossil", '
+                         f'"Biogenic", or "Both". The following types are not accepted: {wrong_carbon_types}')
+
+    potentially_conflicting_tech_specifics = [i for i in ['Biofuel', 'Carbon flows', 'Add CC', 'Add CO2', 'DAC']
+                                              if i in df_tech_specifics.Specifics.unique()]
+    if len(potentially_conflicting_tech_specifics) > 0:
+        self.logger.warning('Pay attention when solving the carbon balance while using the following tech_specifics, '
+                            f'as they might be conflicting: {potentially_conflicting_tech_specifics}')
+
+    # Technologies with a biogenic carbon input (e.g., biomass) or a CO2 input (e.g., captured CO2) in the ESM: the
+    # carbon uptakes of their LCI datasets (e.g., carbon content of the feedstock) are double counted with the ESM
+    # flows, and are therefore set to zero
+    uptake_input_flows = list(carbon_content[
+        (carbon_content.Type == 'Biogenic') & (carbon_content.carbon_content > 0)].Flow.unique()) + list(co2_flows)
+    techs_with_double_counted_uptakes = set(
+        model[model.Flow.isin(uptake_input_flows) & (model.Amount < 0)].Name) - set(no_carbon_balance_list)
+    double_counted_uptake_kw = ('in air', 'resource correction')
+    removed_uptakes = {}  # kg C / ESM output unit, per technology
+
     carbon_emissions_dict = {}
+    carbon_uptakes_dict = {}  # uptakes are kept apart from emissions: they are carbon inputs, and are not corrected
     for tech in mapping[mapping.Type == 'Operation'].Name.unique():
         carbon_emissions_dict[tech] = {f: 0 for f in carbon_emission_flows}  # Initializing the dict of carbon emissions
+        carbon_uptakes_dict[tech] = {f: 0 for f in carbon_emission_flows}
 
         # Emissions in LCA datasets are per FU
         # We need the factor to convert them per ESM out unit
@@ -53,18 +123,21 @@ def _solve_carbon_balance(
             & (unit_conversion['Type'] == 'Operation')
         ]['Value'].iloc[0]
 
-        foreground = activities_subject_to_double_counting[activities_subject_to_double_counting['Name'] == tech][['Activity code', 'Amount']]
+        foreground = activities_subject_to_double_counting[
+            (activities_subject_to_double_counting['Name'] == tech)
+            & (activities_subject_to_double_counting['Type'] == 'Operation')
+        ][['Activity code', 'Amount']]
 
         # The first layer of the activity might be missing from the previous list, for instance, in case of market dataset.
         # This layer should in principle not contain carbon emissions, except for correction flows.
         # Therefore, we add it if it is missing from the list.
-        tech_own_code = {'Activity code': [i['code'] for i in esm_db.db_as_list if i['name'] == f'{tech}, Operation'][0], 'Amount': 1.0}
-        exists = (foreground[list(tech_own_code)] == pd.Series(tech_own_code)).all(axis=1).any()
-        if not exists:
-            foreground = pd.concat([foreground, pd.DataFrame([tech_own_code])], ignore_index=True)
+        tech_new_code = mapping[(mapping['Name'] == tech) & (mapping['Type'] == 'Operation')]['New_code'].iloc[0]
+        tech_own_row = {'Activity code': tech_new_code, 'Amount': 1.0}
+        if tech_new_code not in list(foreground['Activity code'].unique()):
+            foreground = pd.concat([foreground, pd.DataFrame([tech_own_row])], ignore_index=True)
 
         for (code, layer_amount) in foreground.itertuples(index=False, name=None):
-            act = [i for i in esm_db.db_as_list if i['code'] == code][0]
+            act = db_dict_code[(esm_db_name, code)]
 
             # Every carbon emission is categorized between CO2, CO, and CH4
             # And between fossil and biogenic carbon
@@ -98,17 +171,33 @@ def _solve_carbon_balance(
                 else:
                     continue
 
+                # Carbon uptakes (i.e., carbon inputs) are resource-like flows (e.g., 'Carbon dioxide, in air'), or
+                # negative emissions (e.g., captured CO2 in premise DAC datasets or after change_dac_biogenic_carbon_flow).
+                # Correction flows added by this method are emissions, even when they are negative.
                 uptake_kw = ('in air', 'resource correction', 'to soil or biomass stock')
-                if any(k in exc['name'] for k in uptake_kw):
-                    amount = -1 * layer_amount * exc['amount']  # those are carbon uptakes (i.e., carbon inputs)
-                else:
-                    amount = layer_amount * exc['amount']
+                is_resource_uptake = any(k in exc['name'] for k in uptake_kw)
+                is_negative_emission = (
+                        (exc['amount'] < 0) & (not is_resource_uptake)
+                        & (exc.get('comment') != 'Correction flow added for carbon balance')
+                )
+                amount = layer_amount * exc['amount'] * unit_conversion_factor * (-1 if is_resource_uptake else 1)
 
-                carbon_emissions_dict[tech][c_category] += amount * unit_conversion_factor
+                if (tech in techs_with_double_counted_uptakes) & (
+                        any(k in exc['name'] for k in double_counted_uptake_kw) | is_negative_emission):
+                    if exc['amount'] != 0:
+                        removed_uptakes[tech] = removed_uptakes.get(tech, 0) - amount * carbon_content_dict[c_category]
+                        exc['amount'] = 0
+                        exc['comment'] = ('Set to zero: double counted with the carbon inputs of the ESM '
+                                          '(carbon balance). ' + (exc.get('comment') or '')).strip()
+                elif is_resource_uptake | is_negative_emission:
+                    carbon_uptakes_dict[tech][c_category] += amount
+                else:
+                    carbon_emissions_dict[tech][c_category] += amount
 
     carbon_emissions_df = pd.DataFrame(
         [(name, flow, value)
-         for name, flows in carbon_emissions_dict.items()
+         for carbon_dict in [carbon_emissions_dict, carbon_uptakes_dict]
+         for name, flows in carbon_dict.items()
          for flow, value in flows.items()],
         columns=["Name", "Flow", "Amount"]
     )
@@ -128,66 +217,110 @@ def _solve_carbon_balance(
     carbon_balance = _split_both_flows(carbon_balance, carbon_emission_flows)
 
     flow = carbon_balance['Flow']
+    is_emission = flow.isin(carbon_emission_flows)
+    is_co2_flow = flow.isin(co2_flows)
     carbon_balance_grouped = carbon_balance.groupby(['Name', 'Type'])['C'].agg(
         C_net='sum',
-        C_out=lambda s: s[s > 0].sum(),
-        C_out_emissions=lambda s: s[(s > 0) & (flow.loc[s.index].isin(carbon_emission_flows))].sum(),
-        C_out_CO2_emissions=lambda s: s[(s > 0) & (flow.loc[s.index].str.contains('Carbon dioxide'))].sum(),
-        C_out_products=lambda s: s[(s > 0) & (~flow.loc[s.index].isin(carbon_emission_flows))].sum(),
         C_in=lambda s: s[s < 0].sum(),
+        C_out=lambda s: s[s > 0].sum(),
+        C_out_emissions=lambda s: s[(s > 0) & is_emission.loc[s.index]].sum(),
+        C_out_products=lambda s: s[(s > 0) & ~is_emission.loc[s.index] & ~is_co2_flow.loc[s.index]].sum(),
+        # CO2 flows are products (consumed or captured/stored CO2), not emissions: they are kept apart from the
+        # other products only to exclude them from the carbon driving CO and CH4 emissions
+        C_in_co2_flows=lambda s: s[(s < 0) & is_co2_flow.loc[s.index]].sum(),
+        C_out_co2_flows=lambda s: s[(s > 0) & is_co2_flow.loc[s.index]].sum(),
     ).reset_index()
+    c_in_per_tech = carbon_balance_grouped.groupby('Name')['C_in'].sum()
+
+    # Removed uptakes are reported with the carbon type(s) of the ESM inputs they are double counted with
+    uptake_inputs = carbon_balance[carbon_balance.Flow.isin(uptake_input_flows) & (carbon_balance['C'] < 0)]
+    uptake_inputs_shares = uptake_inputs.groupby(['Name', 'Type'])['C'].sum().div(
+        uptake_inputs.groupby('Name')['C'].sum(), level='Name')
+    removed_uptakes_per_type = {
+        (name, c_type): removed_uptakes[name] * share for (name, c_type), share in uptake_inputs_shares.items()
+        if name in removed_uptakes
+    }
+
     carbon_balance_grouped = carbon_balance_grouped[
-        carbon_balance_grouped['C_net'].abs() > 1e-9 * carbon_balance_grouped['C_in'].abs()]  # numerical tolerance
+        (carbon_balance_grouped['C_net'].abs() > 1e-9 * carbon_balance_grouped['C_in'].abs())  # numerical tolerance
+        | pd.Series(list(zip(carbon_balance_grouped.Name, carbon_balance_grouped.Type)),
+                    index=carbon_balance_grouped.index).isin(removed_uptakes_per_type.keys())
+    ]
 
-    carbon_balance_grouped['C_net_wo_emissions'] = carbon_balance_grouped['C_in'] + carbon_balance_grouped['C_out_products']
-    carbon_balance_without_direct_emissions = carbon_balance_grouped.groupby('Name')['C_net_wo_emissions'].sum().reset_index()
-    carbon_balance_without_direct_emissions = carbon_balance_without_direct_emissions[
-        carbon_balance_without_direct_emissions['C_net_wo_emissions'] > 0]
-
-    positive_imbalance_technos = carbon_balance_without_direct_emissions[
-        ~carbon_balance_without_direct_emissions.Name.isin(no_carbon_balance_list)
-    ].set_index('Name').to_dict()['C_net_wo_emissions']
-    if positive_imbalance_technos:
-        self.logger.warning(f"Technologies with a positive carbon imbalance (i.e., more carbon in outputs than inputs). "
-                            f"Direct carbon emissions for these technologies will be set to zero: {positive_imbalance_technos}")
-
-    # Adding a correction CO2 emission factor in the datasets that present an imbalance
+    # Existing carbon emissions (uptakes excluded) per technology, carbon type and species (kg C / ESM output unit)
+    emissions = carbon_balance[is_emission & (carbon_balance['C'] > 0)].copy()
+    emissions['Species'] = emissions['Flow'].apply(lambda x: carbon_emission_species[x][0])
+    existing_emissions = emissions.groupby(['Name', 'Type', 'Species'])['C'].sum()
+    speciation_per_tech = {
+        name: group.droplevel('Name').to_dict()
+        for name, group in existing_emissions.groupby(level=['Name', 'Species']).sum().groupby(level='Name')
+    }
+    # Adding correction flows in the datasets that present an imbalance
+    act_comment = 'Correction flows of direct carbon emissions (CO2, CO, CH4) have been added for carbon balance.'
     carbon_balance_report = []
+    positive_imbalance_technos = []
 
     for row in carbon_balance_grouped.itertuples(index=False):
-
-        act = [i for i in esm_db.db_as_list if i['name'] == f'{row.Name}, Operation'][0]
+        tech_new_code = mapping[(mapping['Name'] == row.Name) & (mapping['Type'] == 'Operation')]['New_code'].iloc[0]
+        act = db_dict_code[(esm_db_name, tech_new_code)]
         unit_conversion_factor = unit_conversion[
             (unit_conversion['Name'] == row.Name)
             & (unit_conversion['Type'] == 'Operation')
         ]['Value'].iloc[0]
 
+        existing = {s: existing_emissions.get((row.Name, row.Type, s), 0) for s in ['CO2', 'CO', 'CH4']}
+        new = existing.copy()
+        scaling_factor = None
+
         if row.Name in no_carbon_balance_list:
-            c_amount = 0
             comment = 'Exception list (tech_specifics file).'
-        elif row.C_in == 0:
-            # when no carbon input is detected, we do not remove the existing emissions, as they probably come from
-            # legitimate sources that are not captured by the ESM, such as leaks or emissions of flooded soil.
-            c_amount = 0
+        elif c_in_per_tech[row.Name] == 0:
+            # when no carbon input is detected (for both biogenic and fossil), we do not remove the existing emissions,
+            # as they might come from legitimate sources that are out of the scope of the ESM
             comment = 'No carbon input detected. As a safeguard, we do not remove the existing emissions.'
-        elif row.Name in positive_imbalance_technos.keys():
-            c_amount = row.C_out_emissions  # only set emissions to zero
-            comment = 'More carbon in outputs than inputs, the limit of the CO2 correction factor is set to existing emissions.'
         else:
-            c_amount = row.C_net  # solving carbon balance
             comment = ''
+            # Carbon that must be emitted: all carbon inputs minus carbon in products and in CO2 flows
+            c_target = -(row.C_in + row.C_out_products + row.C_out_co2_flows)
+            # Carbon coming from the non-CO2 inputs (e.g., fuels), which drives the CO and CH4 emissions
+            c_target_wo_co2_flows = max(c_target + row.C_out_co2_flows + row.C_in_co2_flows, 0)
 
-        if c_amount > row.C_out_CO2_emissions:
-            c_amount = row.C_out_CO2_emissions
-            comment += ' CO2 correction factor limited to existing CO2 emissions.'
+            if c_target <= 1e-9 * abs(row.C_in):  # no carbon left for direct emissions
+                new = {s: 0 for s in new}
+                if c_target < -1e-9 * abs(row.C_in):
+                    positive_imbalance_technos.append(row.Name)
+                    comment = 'More carbon in outputs than inputs: carbon emissions set to zero.'
+            else:
+                # Speciation (share of carbon in CO2, CO and CH4) of the existing emissions of the technology, for
+                # both carbon types, as it depends on the combustion process and not on the origin of carbon
+                speciation = speciation_per_tech.get(row.Name, {})
+                if sum(speciation.values()) == 0:
+                    speciation = {'CO2': 1, 'CO': 0, 'CH4': 0}
+                    comment = 'No existing carbon emissions: CO2 only.'
+                speciation = {s: speciation.get(s, 0) / sum(speciation.values()) for s in ['CO2', 'CO', 'CH4']}
 
-        amount = -1 * c_amount * ((12 + 2 * 16) / 12) / unit_conversion_factor
+                # CO and CH4 emissions follow the non-CO2 inputs, CO2 emissions close the balance
+                new['CO'] = c_target_wo_co2_flows * speciation['CO']
+                new['CH4'] = c_target_wo_co2_flows * speciation['CH4']
+                if new['CO'] + new['CH4'] > c_target:  # e.g., more captured CO2 than existing CO2 emissions
+                    factor = c_target / (new['CO'] + new['CH4'])
+                    new['CO'] *= factor
+                    new['CH4'] *= factor
+                    comment += ' CO2 emissions set to zero, CO and CH4 emissions reduced to close the balance.'
+                new['CO2'] = c_target - new['CO'] - new['CH4']
 
-        if amount != 0:
-            if row.Type == 'Fossil':
-                name = 'Carbon dioxide, fossil'
-            else:  # row.Type == 'Biogenic'
-                name = 'Carbon dioxide, non-fossil'
+                if sum(existing.values()) > 0:
+                    scaling_factor = c_target_wo_co2_flows / sum(existing.values())
+
+        # Correction flows (kg of species / LCA output unit)
+        corrections = {}
+        for c_category, (species, name) in carbon_emission_species.items():
+            if not c_category.endswith(row.Type.lower()):
+                continue
+            amount = (new[species] - existing[species]) / carbon_content_dict[c_category] / unit_conversion_factor
+            corrections[species] = amount
+            if abs(amount) < 1e-12:
+                continue
 
             categories = ('air',)
             code = [i for i in biosphere_db.db_as_list if i['name'] == name and i['categories'] == categories][0]['code']
@@ -206,8 +339,9 @@ def _solve_carbon_balance(
                 'comment': 'Correction flow added for carbon balance',
             })
 
-            act['comment'] = (f'A correction flow of CO2 has been added for carbon balance ({round(amount, 3)}). '
-                              + act.get('comment', ''))
+
+        if any(abs(v) >= 1e-12 for v in corrections.values()) and act_comment not in (act.get('comment') or ''):
+            act['comment'] = (act_comment + ' ' + (act.get('comment') or '')).strip()
 
         carbon_balance_report.append([
             row.Name,
@@ -215,13 +349,21 @@ def _solve_carbon_balance(
             row.C_net,
             row.C_in,
             row.C_out,
-            row.C_out_emissions,
             row.C_out_products,
+            row.C_out_emissions,
+            sum(new.values()),
+            removed_uptakes_per_type.get((row.Name, row.Type), 0),
             100 * abs(row.C_net / row.C_in) if row.C_in != 0 else None,
-            unit_conversion_factor,
-            amount,
-            comment,
+            corrections.get('CO2', 0),
+            corrections.get('CO', 0),
+            corrections.get('CH4', 0),
+            comment.strip(),
         ])
+
+    if positive_imbalance_technos:
+        self.logger.warning(f"Technologies with a positive carbon imbalance (i.e., more carbon in outputs than inputs). "
+                            f"Direct carbon emissions for these technologies have been set to zero: "
+                            f"{sorted(set(positive_imbalance_technos))}")
 
     carbon_balance_report = pd.DataFrame(data=carbon_balance_report, columns=[
         'Name',
@@ -229,11 +371,14 @@ def _solve_carbon_balance(
         'Net carbon (kg C / ESM output unit)',
         'Carbon in (kg C / ESM output unit)',
         'Carbon out (kg C / ESM output unit)',
-        'Carbon out (emissions only) (kg C / ESM output unit)',
         'Carbon out (products only) (kg C / ESM output unit)',
+        'Carbon out (emissions only) (kg C / ESM output unit)',
+        'Carbon out (emissions only) after correction (kg C / ESM output unit)'
+        'Removed carbon uptakes (kg C / ESM output unit)',
         '| Net carbon / Carbon in | (%)',
-        'Unit conversion factor (LCA output unit / ESM output unit)',
-        'CO2 correction flow (kg CO2 / LCA  output unit)',
+        'CO2 correction flow (kg CO2 / LCA output unit)',
+        'CO correction flow (kg CO / LCA output unit)',
+        'CH4 correction flow (kg CH4 / LCA output unit)',
         'Comment',
     ])
 

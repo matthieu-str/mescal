@@ -49,6 +49,7 @@ class ESM:
             remove_double_counting_to: list[str] = None,
             extract_eol_from_construction: bool = False,
             carbon_content: pd.DataFrame = None,
+            co2_flows: list[str] = None,
     ):
         """
         Initialize the ESM database creation
@@ -92,6 +93,10 @@ class ESM:
             dataset, and they are used to build the decommission dataset of the technology.
         :param: carbon_content: carbon content of the flows of the ESM. If provided, carbon imbalance issues will be
             solved.
+        :param co2_flows: ESM flows of CO2 used as a product, i.e., CO2 consumed by a process (input) or captured/stored
+            CO2 (output). They are accounted in the carbon balance like other inputs and products, but are never
+            emissions. Any imbalance they cause (e.g., storage leak, losses in CO2 conversion) is corrected with CO2 only,
+            not with CO or CH4. Default: flows of the carbon_content file starting with 'CO2'.
         """
 
         # set up logging tool
@@ -137,6 +142,7 @@ class ESM:
         self.remove_double_counting_to = remove_double_counting_to if remove_double_counting_to is not None else ['Operation']
         self.extract_eol_from_construction = extract_eol_from_construction
         self.carbon_content = carbon_content
+        self.co2_flows = co2_flows
 
         # Initialize attributes used within mescal
         self.df_flows_set_to_zero = None
@@ -562,14 +568,14 @@ class ESM:
 
         # Check if all ESM flows are in the carbon_content file
         if carbon_content is not None:
-            flows_list = list(mapping[mapping.Type == 'Flow'].Name.unique())
-            exceptions = list(tech_specifics[tech_specifics.Specifics == 'No carbon balance'].Name.unique())
+            flows_list = list(model.Flow.unique())
             flows_in_carbon_content = list(carbon_content.Flow.unique())
-            missing_flows = [i for i in flows_list if i not in flows_in_carbon_content and i not in exceptions]
+            missing_flows = [i for i in flows_list if i not in flows_in_carbon_content]
             if len(missing_flows) > 0:
                 no_warning = False
-                self.logger.warning(f"List of flows can are in the mapping file but not in the carbon_content file. "
-                                    f"Their carbon content will be ignored: {missing_flows}")
+                self.logger.warning("List of flows that are in the mapping file but not in the carbon_content file. "
+                                    f"Their carbon content will be ignored: {missing_flows}. If your ESM has a flow for "
+                                    "CO2 emissions, it should be ignored.")
 
             carbon_emission_flows = [
                 'Carbon dioxide, fossil',
@@ -643,6 +649,12 @@ class ESM:
             missing_carbon_types = self.carbon_content[(self.carbon_content.carbon_content != 0) & self.carbon_content.Type.isna()]
             if len(missing_carbon_types) > 0:
                 raise ValueError(f'A carbon type must be added to the following flows: {missing_carbon_types.Flow.unique()}')
+
+            all_carbon_types = list(self.carbon_content[(self.carbon_content.carbon_content != 0)].Type.unique())
+            wrong_carbon_types = [i for i in all_carbon_types if i not in ['Fossil', 'Biogenic', 'Both']]
+            if len(wrong_carbon_types) > 0:
+                raise ValueError(f'The "Type" column of the carbon_content dataframe can only contain "Fossil", '
+                                 f'"Biogenic", or "Both". The following types are not accepted: {wrong_carbon_types}')
 
         # Adding the Location column if it is missing
         if 'Location' not in self.mapping.columns:
@@ -912,7 +924,7 @@ class ESM:
         if self.carbon_content is not None:
             self.logger.info("Starting to solve the carbon balance")
             t1_cb = time.time()
-            self._solve_carbon_balance()
+            self._solve_carbon_balance(co2_flows=self.co2_flows)
             t2_cb = time.time()
             self.logger.info(f"Carbon balance solved in {round(t2_cb - t1_cb, 1)} seconds")
 
