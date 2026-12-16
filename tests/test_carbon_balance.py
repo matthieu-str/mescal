@@ -189,6 +189,17 @@ def test_carbon_balance_second_run_adds_nothing():
 
 
 @pytest.mark.tags("workflow")
+def test_carbon_balance_second_run_adds_nothing_with_capture():
+    # With captured CO2, the speciation of corrected emissions differs from the original one: corrected (balanced)
+    # groups must not be processed again
+    esm, db = make_esm(base_model + [['CAR_BIODIESEL_B20', 'CO2_C', 0.09]])
+    esm._solve_carbon_balance(write_carbon_balance_report=False)
+    n_flows = len(correction_flows(db))
+    esm._solve_carbon_balance(write_carbon_balance_report=False)
+    assert len(correction_flows(db)) == n_flows
+
+
+@pytest.mark.tags("workflow")
 def test_carbon_balance_emissions_scaled_down():
     # Much less fuel in the ESM than in the dataset: all carbon emissions are scaled down, none becomes negative
     model = [
@@ -212,9 +223,55 @@ def test_carbon_balance_capture_reduces_co2_only():
     fossil_share = DIESEL / (DIESEL + BIO_DIESEL)
     assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL - fossil_share * c_captured)
     assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL - (1 - fossil_share) * c_captured)
-    # CO and CH4 follow the fuel, not the capture
-    assert direct_carbon(db, [CH4_F]) == pytest.approx(C_DIESEL * R_CH4)
-    assert direct_carbon(db, [CO_B]) == pytest.approx(C_BIO_DIESEL * R_CO)
+    # CO and CH4 totals of the dataset are kept, and split between carbon types pro rata of the fuels
+    orig = {a['code']: a for a in dummy_db}
+    assert direct_carbon(db, [CH4_F, CH4_B]) == pytest.approx(direct_carbon(orig, [CH4_F, CH4_B]))
+    assert direct_carbon(db, [CH4_F]) == pytest.approx(fossil_share * direct_carbon(orig, [CH4_F, CH4_B]))
+    assert direct_carbon(db, [CO_B]) == pytest.approx((1 - fossil_share) * direct_carbon(orig, [CO_F, CO_B]))
+
+
+def dataset_with_capture(capture_rate):
+    """Dummy dataset where CO2 emissions are already reduced by capture (CO and CH4 unchanged)."""
+    lci_db = copy.deepcopy(dummy_db)
+    for act in [a for a in lci_db if a['code'] in ['CAR_A', 'CAR_B']]:
+        for e in act['exchanges']:
+            if e.get('name') in (CO2_F, CO2_B):
+                e['amount'] *= 1 - capture_rate
+    return lci_db
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_capture_with_or_without_ccs_dataset():
+    # The ESM captures 90 % of the carbon (CO2_C). Whether the dataset already includes the capture or not, the
+    # results must be the same: CO and CH4 unchanged, CO2 closing the balance
+    c_captured = 0.9 * (C_DIESEL + C_BIO_DIESEL)
+    model = base_model + [['CAR_BIODIESEL_B20', 'CO2_C', c_captured * 44 / 12]]
+    results = []
+    for capture_rate in [0, 0.9]:
+        lci_db = dataset_with_capture(capture_rate)
+        db, report = run_carbon_balance(model, lci_db=lci_db)
+        orig = {a['code']: a for a in lci_db}
+        assert direct_carbon(db, [CH4_F, CH4_B]) == pytest.approx(direct_carbon(orig, [CH4_F, CH4_B]))
+        assert direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS) == pytest.approx(C_DIESEL + C_BIO_DIESEL - c_captured)
+        results.append([direct_carbon(db, [f]) for f in FOSSIL_FLOWS + BIOGENIC_FLOWS])
+    assert results[0] == pytest.approx(results[1])
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_capture_biofuel_on_fossil_dataset():
+    # e.g., BIOGAS_SMR_CCS mapped to a natural gas dataset with CCS: CO and CH4 become non-fossil
+    lci_db = dataset_with_capture(0.9)
+    c_bio = DIESEL + BIO_DIESEL
+    db, report = run_carbon_balance([
+        ['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1],
+        ['CAR_BIODIESEL_B20', 'BIO_DIESEL', -c_bio],
+        ['CAR_BIODIESEL_B20', 'CO2_C', 0.9 * c_bio * C_FUEL * 44 / 12],
+    ], lci_db=lci_db)
+
+    orig = {a['code']: a for a in lci_db}
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(0, abs=1e-12)
+    assert direct_carbon(db, [CH4_B]) == pytest.approx(direct_carbon(orig, [CH4_F, CH4_B]))
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(0.1 * c_bio * C_FUEL)
 
 
 @pytest.mark.tags("workflow")
@@ -381,6 +438,24 @@ def test_carbon_balance_single_activity_comment():
     esm._solve_carbon_balance(write_carbon_balance_report=False)
     assert db['CAR_OP']['comment'].count('have been added for carbon balance') == 1
     assert 'comment' not in db['CAR_A']  # lower layers untouched
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_report_total_includes_balanced_type():
+    # Biogenic carbon already balanced: it is reported (without correction) and included in the total row ('Both')
+    c_bio_emissions = (0.7 * 0.02 + 0.3 * 0.03) * KM_PER_PKM * 12 / 44  # kg C / pkm
+    db, report = run_carbon_balance([
+        ['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1],
+        ['CAR_BIODIESEL_B20', 'DIESEL', -DIESEL],
+        ['CAR_BIODIESEL_B20', 'BIO_DIESEL', -c_bio_emissions / C_FUEL],
+    ])
+
+    assert set(report['Carbon type']) == {'Fossil', 'Biogenic', 'Both'}
+    assert comment(report, 'Biogenic') == 'Balanced: no correction.'
+    both = report[report['Carbon type'] == 'Both'].iloc[0]
+    assert both['Carbon in (kg C / ESM output unit)'] == pytest.approx(-(C_DIESEL + c_bio_emissions))
+    assert both['Carbon out (emissions only) after correction (kg C / ESM output unit)'] == pytest.approx(
+        direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS))
 
 
 @pytest.mark.tags("workflow")

@@ -15,7 +15,9 @@ def _solve_carbon_balance(
     carbon type (fossil or biogenic), the direct carbon emissions are set to the amount of carbon that leaves the
     process without being in a product:
     - the CO and CH4 emissions are scaled with the carbon of the non-CO2 inputs (e.g., fuels), keeping the CO2/CO/CH4
-      ratios of the existing emissions of the LCI dataset (both carbon types together),
+      ratios of the existing emissions of the LCI dataset (both carbon types together). For technologies with CO2
+      outputs (e.g., captured CO2), whose dataset may or may not include the capture, the CO and CH4 totals of the
+      dataset are kept, and only split between carbon types pro rata of the fuels,
     - the CO2 emissions close the balance, which accounts for captured, stored or leaked CO2 (CO2 flows).
     Correction flows (positive or negative) are added to the first layer of the LCI dataset. Emissions cannot become
     negative. For technologies with a biogenic carbon input or a CO2 input in the ESM, the carbon uptakes of the LCI
@@ -232,6 +234,13 @@ def _solve_carbon_balance(
     ).reset_index()
     c_in_per_tech = carbon_balance_grouped.groupby('Name')['C_in'].sum()
 
+    # Carbon of the non-CO2 inputs (e.g., fuels), minus the carbon of the non-CO2 products, per technology and type
+    carbon_balance_grouped['C_fuels'] = (-(carbon_balance_grouped['C_in'] - carbon_balance_grouped['C_in_co2_flows']
+                                           + carbon_balance_grouped['C_out_products'])).clip(lower=0)
+    c_fuels_per_tech = carbon_balance_grouped.groupby('Name')['C_fuels'].sum()
+    # Technologies with CO2 outputs (e.g., captured CO2): their LCI datasets may already include the capture or not
+    capture_technos = set(carbon_balance_grouped[carbon_balance_grouped['C_out_co2_flows'] > 0].Name)
+
     # Removed uptakes are reported with the carbon type(s) of the ESM inputs they are double counted with
     uptake_inputs = carbon_balance[carbon_balance.Flow.isin(uptake_input_flows) & (carbon_balance['C'] < 0)]
     uptake_inputs_shares = uptake_inputs.groupby(['Name', 'Type'])['C'].sum().div(
@@ -280,8 +289,6 @@ def _solve_carbon_balance(
             comment = ''
             # Carbon that must be emitted: all carbon inputs minus carbon in products and in CO2 flows
             c_target = -(row.C_in + row.C_out_products + row.C_out_co2_flows)
-            # Carbon coming from the non-CO2 inputs (e.g., fuels), which drives the CO and CH4 emissions
-            c_target_wo_co2_flows = max(c_target + row.C_out_co2_flows + row.C_in_co2_flows, 0)
 
             if c_target <= 1e-9 * abs(row.C_in):  # no carbon left for direct emissions
                 new = {s: 0 for s in new}
@@ -297,9 +304,18 @@ def _solve_carbon_balance(
                     comment = 'No existing carbon emissions: CO2 only.'
                 speciation = {s: speciation.get(s, 0) / sum(speciation.values()) for s in ['CO2', 'CO', 'CH4']}
 
-                # CO and CH4 emissions follow the non-CO2 inputs, CO2 emissions close the balance
-                new['CO'] = c_target_wo_co2_flows * speciation['CO']
-                new['CH4'] = c_target_wo_co2_flows * speciation['CH4']
+                if row.Name in capture_technos:
+                    # CO and CH4 emissions are not affected by the capture, and the dataset may or may not include it:
+                    # their totals in the dataset are kept, and split between carbon types pro rata of the fuels
+                    fuels_share = row.C_fuels / c_fuels_per_tech[row.Name] if c_fuels_per_tech[row.Name] > 0 else 0
+                    for s in ['CO', 'CH4']:
+                        new[s] = speciation_per_tech.get(row.Name, {}).get(s, 0) * fuels_share
+                else:
+                    # CO and CH4 emissions follow the non-CO2 inputs (e.g., fuels)
+                    new['CO'] = row.C_fuels * speciation['CO']
+                    new['CH4'] = row.C_fuels * speciation['CH4']
+
+                # CO2 emissions close the balance
                 if new['CO'] + new['CH4'] > c_target:  # e.g., more captured CO2 than existing CO2 emissions
                     factor = c_target / (new['CO'] + new['CH4'])
                     new['CO'] *= factor
