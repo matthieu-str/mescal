@@ -241,11 +241,8 @@ def _solve_carbon_balance(
         if name in removed_uptakes
     }
 
-    carbon_balance_grouped = carbon_balance_grouped[
-        (carbon_balance_grouped['C_net'].abs() > 1e-9 * carbon_balance_grouped['C_in'].abs())  # numerical tolerance
-        | pd.Series(list(zip(carbon_balance_grouped.Name, carbon_balance_grouped.Type)),
-                    index=carbon_balance_grouped.index).isin(removed_uptakes_per_type.keys())
-    ]
+    # Groups without any carbon flow are skipped. Balanced groups are kept for the report, but are not corrected.
+    carbon_balance_grouped = carbon_balance_grouped[(carbon_balance_grouped['C_in'] != 0) | (carbon_balance_grouped['C_out'] != 0)]
 
     # Existing carbon emissions (uptakes excluded) per technology, carbon type and species (kg C / ESM output unit)
     emissions = carbon_balance[is_emission & (carbon_balance['C'] > 0)].copy()
@@ -273,6 +270,8 @@ def _solve_carbon_balance(
 
         if row.Name in no_carbon_balance_list:
             comment = 'Exception list (tech_specifics file).'
+        elif abs(row.C_net) <= 1e-9 * abs(row.C_in):  # numerical tolerance
+            comment = 'Balanced: no correction.'
         elif c_in_per_tech[row.Name] == 0:
             # when no carbon input is detected (for both biogenic and fossil), we do not remove the existing emissions,
             # as they might come from legitimate sources that are out of the scope of the ESM
