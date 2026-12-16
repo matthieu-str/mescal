@@ -22,7 +22,9 @@ def _solve_carbon_balance(
     Correction flows (positive or negative) are added to the first layer of the LCI dataset. Emissions cannot become
     negative. For technologies with a biogenic carbon input or a CO2 input in the ESM, the carbon uptakes of the LCI
     dataset ('Carbon dioxide, in air', 'Carbon dioxide, non-fossil, resource correction', and negative emissions) are
-    set to zero, as they are double counted with the ESM flows.
+    set to zero, as they are double counted with the ESM flows. Additional carbon inputs or outputs can be given in the
+    tech_specifics file ('Carbon balance (add correction flow)', with the amount in kg C / ESM output unit, negative
+    for an input and positive for an output), e.g., for carbon carriers out of the scope of the ESM or not in the LCI dataset.
 
     :param write_carbon_balance_report: if True, the report is written in the results folder
     :param return_carbon_balance_report: if True, the report is returned
@@ -215,6 +217,18 @@ def _solve_carbon_balance(
         how='left',
     )
 
+    # Additional carbon flows given by the user in tech_specifics (kg C / ESM output unit; negative: input, positive:
+    # output), e.g., carbon carriers out of the scope of the ESM, or not included in the LCI dataset.
+    # Their carbon type is deduced from the other side of the balance, as for 'Both' flows.
+    additional_carbon_flows = df_tech_specifics[
+        (df_tech_specifics.Specifics == 'Carbon balance (add correction flow)')
+        & df_tech_specifics.Name.isin(mapping[mapping.Type == 'Operation'].Name)
+    ][['Name', 'Amount']].astype({'Amount': float})
+    carbon_balance = pd.concat([
+        carbon_balance,
+        additional_carbon_flows.assign(Flow='Additional carbon flow', carbon_content=1.0, Type='Both'),
+    ], ignore_index=True)
+
     carbon_balance['C'] = carbon_balance['Amount'] * carbon_balance['carbon_content']
     carbon_balance = _split_both_flows(carbon_balance, carbon_emission_flows)
 
@@ -231,6 +245,7 @@ def _solve_carbon_balance(
         # other products only to exclude them from the carbon driving CO and CH4 emissions
         C_in_co2_flows=lambda s: s[(s < 0) & is_co2_flow.loc[s.index]].sum(),
         C_out_co2_flows=lambda s: s[(s > 0) & is_co2_flow.loc[s.index]].sum(),
+        C_additional=lambda s: s[flow.loc[s.index] == 'Additional carbon flow'].sum(),
     ).reset_index()
     c_in_per_tech = carbon_balance_grouped.groupby('Name')['C_in'].sum()
 

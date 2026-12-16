@@ -515,6 +515,35 @@ def test_carbon_balance_exception_list():
     assert all(c == 'Exception list (tech_specifics file).' for c in report[report['Carbon type'] != 'Both']['Comment'])
 
 
+def additional_carbon_flow(amount):
+    return pd.DataFrame([['CAR_BIODIESEL_B20', 'Carbon balance (add correction flow)', amount]], columns=['Name', 'Specifics', 'Amount'])
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_additional_carbon_output():
+    # Carbon leaving the process in a carrier that is not in the LCI dataset (e.g., dust, wastewater): less carbon is
+    # emitted. The additional output takes the carbon types of the inputs (80 % fossil, 20 % biogenic).
+    c_out = 0.002  # kg C / pkm
+    db, report = run_carbon_balance(base_model, tech_specifics=additional_carbon_flow(c_out))
+
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL - 0.8 * c_out)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL - 0.2 * c_out)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_additional_carbon_input():
+    # Carbon entering the process out of the scope of the ESM (e.g., process carbon): with no other carbon input, the
+    # technology is now balanced instead of being skipped. The input has no reference on the other side: fossil.
+    c_in = 0.01  # kg C / pkm
+    db, report = run_carbon_balance([
+        ['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1],
+        ['CAR_BIODIESEL_B20', 'ELECTRICITY_LV', -0.2],
+    ], tech_specifics=additional_carbon_flow(-c_in))
+
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(c_in)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(0, abs=1e-12)
+
+
 @pytest.mark.tags("workflow")
 def test_carbon_balance_input_checks():
     db = copy.deepcopy(dummy_db)
