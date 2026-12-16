@@ -174,7 +174,7 @@ def test_carbon_balance_is_solved():
     assert sorted(name for name, _ in correction_flows(db)) == sorted(FOSSIL_FLOWS + BIOGENIC_FLOWS)
     assert len([e for e in db['CAR_A']['exchanges'] if e['type'] == 'biosphere']) == 5  # lower layers untouched
 
-    assert set(report['Carbon type']) == {'Fossil', 'Biogenic'}
+    assert set(report['Carbon type']) == {'Fossil', 'Biogenic', 'Both'}
     assert (report['Comment'] == '').all()
 
 
@@ -350,7 +350,7 @@ def test_carbon_balance_removed_uptake_reported_with_type_of_esm_input():
     assert fossil['Removed carbon uptakes (kg C / ESM output unit)'].iloc[0] == pytest.approx(
         0.5 * KM_PER_PKM * 12 / 44)
     assert fossil['Comment'].iloc[0].startswith('More carbon in outputs than inputs')
-    assert set(report['Carbon type']) == {'Fossil'}  # no misleading (empty) biogenic row
+    assert set(report['Carbon type']) == {'Fossil', 'Both'}  # no misleading (empty) biogenic row
 
 
 @pytest.mark.tags("workflow")
@@ -371,7 +371,7 @@ def test_carbon_balance_negative_emission_uptake_removed():
 
     assert [e['amount'] for e in db['CAR_A']['exchanges'] if e['type'] == 'biosphere'] == [0, 0.05]
     assert direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS) == pytest.approx(0.1 * 12 / 44 - 0.3 * C_FUEL)
-    assert report['Removed carbon uptakes (kg C / ESM output unit)'].sum() == pytest.approx(0.40 * KM_PER_PKM * 12 / 44)
+    assert report[report['Carbon type'] != 'Both']['Removed carbon uptakes (kg C / ESM output unit)'].sum() == pytest.approx(0.40 * KM_PER_PKM * 12 / 44)
 
 
 @pytest.mark.tags("workflow")
@@ -425,9 +425,9 @@ def test_carbon_balance_no_carbon_input():
     db, report = run_carbon_balance(model)
 
     assert correction_flows(db) == []
-    assert all(c.startswith('No carbon input detected') for c in report['Comment'])
+    assert all(c.startswith('No carbon input detected') for c in report[report['Carbon type'] != 'Both']['Comment'])
     fossil = report[report['Carbon type'] == 'Fossil']
-    assert fossil['Net carbon in CO2 flows (kg C / ESM output unit)'].iloc[0] == pytest.approx(0.01 * 12 / 44)
+    assert fossil['CO2 out (as a product) (kg C / ESM output unit)'].iloc[0] == pytest.approx(0.01 * 12 / 44)
 
 
 @pytest.mark.tags("workflow")
@@ -437,7 +437,7 @@ def test_carbon_balance_exception_list():
     db, report = run_carbon_balance(base_model, tech_specifics=tech_specifics)
 
     assert correction_flows(db) == []
-    assert all(c == 'Exception list (tech_specifics file).' for c in report['Comment'])
+    assert all(c == 'Exception list (tech_specifics file).' for c in report[report['Carbon type'] != 'Both']['Comment'])
 
 
 @pytest.mark.tags("workflow")

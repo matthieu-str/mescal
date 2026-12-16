@@ -270,14 +270,13 @@ def _solve_carbon_balance(
 
         existing = {s: existing_emissions.get((row.Name, row.Type, s), 0) for s in ['CO2', 'CO', 'CH4']}
         new = existing.copy()
-        scaling_factor = None
 
         if row.Name in no_carbon_balance_list:
             comment = 'Exception list (tech_specifics file).'
         elif c_in_per_tech[row.Name] == 0:
             # when no carbon input is detected (for both biogenic and fossil), we do not remove the existing emissions,
             # as they might come from legitimate sources that are out of the scope of the ESM
-            comment = 'No carbon input detected. As a safeguard, we do not remove the existing emissions.'
+            comment = 'No carbon input detected: as a safeguard, we do not remove the existing emissions. '
         else:
             comment = ''
             # Carbon that must be emitted: all carbon inputs minus carbon in products and in CO2 flows
@@ -289,7 +288,7 @@ def _solve_carbon_balance(
                 new = {s: 0 for s in new}
                 if c_target < -1e-9 * abs(row.C_in):
                     positive_imbalance_technos.append(row.Name)
-                    comment = 'More carbon in outputs than inputs: carbon emissions set to zero.'
+                    comment = 'More carbon in outputs than inputs: carbon emissions set to zero. '
             else:
                 # Speciation (share of carbon in CO2, CO and CH4) of the existing emissions of the technology, for
                 # both carbon types, as it depends on the combustion process and not on the origin of carbon
@@ -306,11 +305,8 @@ def _solve_carbon_balance(
                     factor = c_target / (new['CO'] + new['CH4'])
                     new['CO'] *= factor
                     new['CH4'] *= factor
-                    comment += ' CO2 emissions set to zero, CO and CH4 emissions reduced to close the balance.'
+                    comment += 'CO2 emissions set to zero, CO and CH4 emissions reduced to close the balance. '
                 new['CO2'] = c_target - new['CO'] - new['CH4']
-
-                if sum(existing.values()) > 0:
-                    scaling_factor = c_target_wo_co2_flows / sum(existing.values())
 
         # Correction flows (kg of species / LCA output unit)
         corrections = {}
@@ -339,7 +335,6 @@ def _solve_carbon_balance(
                 'comment': 'Correction flow added for carbon balance',
             })
 
-
         if any(abs(v) >= 1e-12 for v in corrections.values()) and act_comment not in (act.get('comment') or ''):
             act['comment'] = (act_comment + ' ' + (act.get('comment') or '')).strip()
 
@@ -352,8 +347,9 @@ def _solve_carbon_balance(
             row.C_out_products,
             row.C_out_emissions,
             sum(new.values()),
+            row.C_in_co2_flows,
+            row.C_out_co2_flows,
             removed_uptakes_per_type.get((row.Name, row.Type), 0),
-            100 * abs(row.C_net / row.C_in) if row.C_in != 0 else None,
             corrections.get('CO2', 0),
             corrections.get('CO', 0),
             corrections.get('CH4', 0),
@@ -373,14 +369,26 @@ def _solve_carbon_balance(
         'Carbon out (kg C / ESM output unit)',
         'Carbon out (products only) (kg C / ESM output unit)',
         'Carbon out (emissions only) (kg C / ESM output unit)',
-        'Carbon out (emissions only) after correction (kg C / ESM output unit)'
+        'Carbon out (emissions only) after correction (kg C / ESM output unit)',
+        'CO2 in (as a product) (kg C / ESM output unit)',
+        'CO2 out (as a product) (kg C / ESM output unit)',
         'Removed carbon uptakes (kg C / ESM output unit)',
-        '| Net carbon / Carbon in | (%)',
         'CO2 correction flow (kg CO2 / LCA output unit)',
         'CO correction flow (kg CO / LCA output unit)',
         'CH4 correction flow (kg CH4 / LCA output unit)',
         'Comment',
     ])
+
+    carbon_balance_report_all = carbon_balance_report.groupby('Name').sum().reset_index()
+    carbon_balance_report_all['Carbon type'] = 'Both'
+    carbon_balance_report_all['Comment'] = ''
+    carbon_balance_report = pd.concat([
+        carbon_balance_report,
+        carbon_balance_report_all
+    ], ignore_index=True).sort_values(['Name', 'Carbon type'])
+    carbon_balance_report['|Net carbon| / Carbon in (%)'] = carbon_balance_report.apply(
+        lambda x: 100 * abs(x['Net carbon (kg C / ESM output unit)'] / x['Carbon in (kg C / ESM output unit)'])
+        if x['Carbon in (kg C / ESM output unit)'] != 0 else None, axis=1)
 
     if write_carbon_balance_report:
         Path(self.results_path_file).mkdir(parents=True, exist_ok=True)
