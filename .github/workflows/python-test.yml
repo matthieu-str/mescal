@@ -16,7 +16,7 @@ on:
       - "LICENSE"
       - ".gitignore"
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, master]
     types: [opened, reopened] # excludes synchronize to avoid redundant trigger from commits on PRs
     paths-ignore:
       - "**.md"
@@ -36,11 +36,11 @@ jobs:
         py-version: ["3.10", "3.11", "3.12"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # general Python setup
       - name: Set up Python ${{ matrix.py-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.py-version }}
 
@@ -61,6 +61,6 @@ jobs:
           pytest --exclude-tags requires_ecoinvent
 
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
