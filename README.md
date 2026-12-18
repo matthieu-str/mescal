@@ -29,6 +29,13 @@ make energy transition pathways sustainability assessment more holistic, transpa
 _mescal_ is a specialized package of the [Brightway Software Framework](https://brightway.dev/), mainly relying on the [_bw2calc_](https://github.com/brightway-lca/brightway2-calc) 
 and [_wurst_](https://github.com/polca/wurst) Python packages.
 
+> [!WARNING]
+> **Brightway 2.5 compatibility (mescal 2.0.0).** Starting from version 2.0.0, _mescal_ targets
+> [Brightway 2.5](https://docs.brightway.dev/) (`brightway25`, `bw2calc` ≥ 2) and is **no longer compatible**
+> with Brightway 2 projects and libraries (`bw2calc` 1.x, `bw2data` 3.x). If you need the legacy interface,
+> pin `mescal<2` (latest 1.x release). Projects created with Brightway 2 may need to be migrated
+> (see the [Brightway 2.5 migration notes](https://docs.brightway.dev/)).
+
 _mescal_ was designed for all researchers and modellers aiming to include life-cycle assessment (LCA) in their analyses, 
 without necessarily being LCA experts. On the other hand, _mescal_ is also designed for LCA experts who want to
 integrate projections from ESM into their LCA studies.
@@ -58,6 +65,7 @@ The documentation for _mescal_ can be found at [https://mescal.readthedocs.io/en
 ## Requirements
 
 - **Python 3.10 or more** 
+- **Brightway 2.5** (`brightway25`), installed automatically with _mescal_ 2.x
 - Licence for [ecoinvent 3](https://ecoinvent.org/). The ecoinvent database is not included in this package. You may also check 
 ecoinvent's [GDPR & EULA](https://ecoinvent.org/gdpr-eula/). 
 
@@ -70,6 +78,8 @@ $ pip install mescal pypardiso
 ```
 
 We recommend installing the optional package _pypardiso_ to speed up matrix calculations.
+
+To stay on the Brightway 2 interface, install `mescal<2` instead.
 
 ## Contributing
 

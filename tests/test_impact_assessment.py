@@ -4,6 +4,8 @@ import pytest
 from mescal.esm import ESM
 from mescal.database import Database
 from mescal.filesystem_constants import BW_PROJECT_NAME
+from .constants import ECOINVENT_DB_NAME
+from mescal.utils import impact_category_matches_method
 
 dummy_esm_db = [
     {
@@ -28,7 +30,7 @@ dummy_esm_db = [
                 "name": "market for battery, Li-ion, LFP, rechargeable, prismatic",
                 "product": "battery, Li-ion, LFP, rechargeable, prismatic",
                 "location": "GLO",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 1,
                 "unit": "kilogram",
@@ -58,7 +60,7 @@ dummy_esm_db = [
                 "name": "locomotive production",
                 "product": "locomotive",
                 "location": "RER",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 1,
                 "unit": "unit",
@@ -88,7 +90,7 @@ dummy_esm_db = [
                 "name": "goods wagon production",
                 "product": "goods wagon",
                 "location": "RER",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 1,
                 "unit": "unit",
@@ -189,7 +191,7 @@ dummy_esm_db = [
                 "name": "treatment of used train, passenger, regional",
                 "product": "treatment of used train, passenger, regional",
                 "location": "CH",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 1,
                 "unit": "unit",
@@ -219,7 +221,7 @@ dummy_esm_db = [
                 "name": "treatment of used locomotive",
                 "product": "treatment of used locomotive",
                 "location": "RER",
-                "database": "ecoinvent-3.9.1-cutoff",
+                "database": ECOINVENT_DB_NAME,
                 "type": "technosphere",
                 "amount": 1,
                 "unit": "unit",
@@ -231,16 +233,16 @@ dummy_esm_db = [
 
 mapping = [
     ['BATTERY', 'Construction', 'battery, Li-ion, LFP, rechargeable, prismatic',
-     'market for battery, Li-ion, LFP, rechargeable, prismatic', 'GLO', 'ecoinvent-3.9.1-cutoff', '00000'],
+     'market for battery, Li-ion, LFP, rechargeable, prismatic', 'GLO', ECOINVENT_DB_NAME, '00000'],
     ['TRAIN_FREIGHT_DIESEL_LOC', 'Construction', 'locomotive', 'locomotive production', 'RER',
-     'ecoinvent-3.9.1-cutoff', '00001'],
+     ECOINVENT_DB_NAME, '00001'],
     ['TRAIN_FREIGHT_DIESEL_WAG', 'Construction', 'goods wagon', 'goods wagon production', 'RER',
-     'ecoinvent-3.9.1-cutoff', '00002'],
+     ECOINVENT_DB_NAME, '00002'],
     ['TRAIN_FREIGHT_DIESEL_LOC', 'Decommission', 'used locomotive', 'treatment of used locomotive', 'RER',
-     'ecoinvent-3.9.1-cutoff', '00011'],
+     ECOINVENT_DB_NAME, '00011'],
     ['TRAIN_FREIGHT_DIESEL_WAG', 'Decommission', 'used train, passenger, regional',
-     'treatment of used train, passenger, regional', 'CH', 'ecoinvent-3.9.1-cutoff', '00022'],
-    ['CAR', 'Operation', 'transport, passenger car', 'market for transport, passenger car', 'RER', 'ecoinvent-3.9.1-cutoff',
+     'treatment of used train, passenger, regional', 'CH', ECOINVENT_DB_NAME, '00022'],
+    ['CAR', 'Operation', 'transport, passenger car', 'market for transport, passenger car', 'RER', ECOINVENT_DB_NAME,
      '00004'],
 ]
 
@@ -286,6 +288,13 @@ activities_subject_to_double_counting = pd.DataFrame(activities_subject_to_doubl
 lifetime = pd.DataFrame(lifetime, columns=['Name', 'ESM', 'LCA'])
 impact_abbrev = pd.DataFrame(impact_abbrev, columns=['Impact_category', 'Unit', 'Abbrev', 'AoP'])
 
+def is_gwp100(impact_category):
+    # works with and without the bw25 namespace ('ecoinvent-3.9.1', 'IPCC 2021', ...)
+    return(
+        impact_category_matches_method(impact_category, 'IPCC 2021')
+        and tuple(impact_category)[-2:] == ('climate change', 'global warming potential (GWP100)')
+    )
+
 def get_emissions_info(row):
     flow = bd.Database(row['database']).get(row['code'])
     return flow.as_dict()['name'], flow.as_dict()['categories']
@@ -294,7 +303,7 @@ def get_emissions_info(row):
 def test_compute_impact_score():
 
     bd.projects.set_current(BW_PROJECT_NAME)
-    ei_db=Database('ecoinvent-3.9.1-cutoff')
+    ei_db=Database(ECOINVENT_DB_NAME)
 
     # add the car datasets to the dummy db
     ds_ng_car = [i for i in ei_db.db_as_list if i['code'] == 'f23495ddccfa8259de6b05281820685b'][0]
@@ -341,7 +350,7 @@ def test_compute_impact_score():
     )
 
     lcia_value_train = R[
-        (R.Impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (R.Impact_category.apply(is_gwp100))
         & (R.Name == 'TRAIN_FREIGHT_DIESEL')
         & (R.Type == 'Construction')
         ].Value.iloc[0]
@@ -349,7 +358,7 @@ def test_compute_impact_score():
     assert 44.40 <= lcia_value_train <= 44.41
 
     lcia_value_train_decom = R[
-        (R.Impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (R.Impact_category.apply(is_gwp100))
         & (R.Name == 'TRAIN_FREIGHT_DIESEL')
         & (R.Type == 'Decommission')
         ].Value.iloc[0]
@@ -357,7 +366,7 @@ def test_compute_impact_score():
     assert 1.62 <= lcia_value_train_decom <= 1.63
 
     contrib_train = df_contrib_results[
-        (df_contrib_results.impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (df_contrib_results.impact_category.apply(is_gwp100))
         & (df_contrib_results.act_name == 'TRAIN_FREIGHT_DIESEL')
         & (df_contrib_results.act_type == 'Construction')
     ]
@@ -371,7 +380,7 @@ def test_compute_impact_score():
     assert 17.42 <= max_contrib_train.score.iloc[0] <= 17.43
 
     lcia_value_batt = R[
-        (R.Impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (R.Impact_category.apply(is_gwp100))
         & (R.Name == 'BATTERY')
         & (R.Type == 'Construction')
         ].Value.iloc[0]
@@ -379,7 +388,7 @@ def test_compute_impact_score():
     assert 167.60 <= lcia_value_batt <= 167.61
 
     contrib_batt = df_contrib_results[
-        (df_contrib_results.impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (df_contrib_results.impact_category.apply(is_gwp100))
         & (df_contrib_results.act_name == 'BATTERY')
         & (df_contrib_results.act_type == 'Construction')
     ]
@@ -395,14 +404,14 @@ def test_compute_impact_score():
     req_technosphere_batt = df_req_technosphere[
         (df_req_technosphere.Name == 'BATTERY')
         & (df_req_technosphere.Type == 'Construction')
-        & (df_req_technosphere['Technosphere flow database'] == 'ecoinvent-3.9.1-cutoff')
+        & (df_req_technosphere['Technosphere flow database'] == ECOINVENT_DB_NAME)
         & (df_req_technosphere['Technosphere flow code'] == '4aa647728332f25a2a4613bc060c7d90')  # market for high voltage electricity in France
     ].Amount.iloc[0]
 
     req_technosphere_train = df_req_technosphere[
         (df_req_technosphere.Name == 'TRAIN_FREIGHT_DIESEL')
         & (df_req_technosphere.Type == 'Construction')
-        & (df_req_technosphere['Technosphere flow database'] == 'ecoinvent-3.9.1-cutoff')
+        & (df_req_technosphere['Technosphere flow database'] == ECOINVENT_DB_NAME)
         & (df_req_technosphere['Technosphere flow code'] == '4aa647728332f25a2a4613bc060c7d90')
     ].Amount.iloc[0]
 
@@ -422,7 +431,7 @@ def test_compute_impact_score():
     )
 
     direct_gwp_car = R_direct[
-        (R_direct.Impact_category == ('IPCC 2021', 'climate change', 'global warming potential (GWP100)'))
+        (R_direct.Impact_category.apply(is_gwp100))
         & (R_direct.Name == 'CAR')
         & (R_direct.Type == 'Operation')
     ].Value.iloc[0]

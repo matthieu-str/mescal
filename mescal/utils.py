@@ -119,6 +119,30 @@ def random_code() -> str:
     return code_rand
 
 
+def impact_category_matches_method(impact_category: tuple, method: str | tuple, namespaced: bool = None) -> bool:
+    """
+    Check whether an impact category belongs to an LCIA method, with or without a bw25 namespace.
+
+    Brightway 2.5 (bw2io) can import methods with a namespace as first element, e.g.,
+    ('ecoinvent-3.9.1', 'EF v3.1', 'climate change', 'GWP100'), or without it, e.g.,
+    ('EF v3.1', 'climate change', 'GWP100'). Both conventions are accepted.
+
+    :param impact_category: impact category as a tuple
+    :param method: LCIA method as a string (e.g., 'EF v3.1') or as a tuple (e.g., ('ecoinvent-3.9.1', 'EF v3.1'))
+    :param namespaced: if True, only match methods placed after the namespace (second level onwards); if False, only
+        match methods placed at the first level; if None (default), match both
+    :return: True if the impact category belongs to the method
+    """
+    method = (method,) if isinstance(method, str) else tuple(method)
+    n = len(method)
+    impact_category = tuple(impact_category)
+    not_namespaced = impact_category[:n] == method
+    is_namespaced = impact_category[1:n + 1] == method
+    if namespaced is None:
+        return not_namespaced or is_namespaced
+    return is_namespaced if namespaced else not_namespaced
+
+
 def expand_impact_category_levels(
         df: pd.DataFrame,
         impact_category_col: str = 'Impact_category',
