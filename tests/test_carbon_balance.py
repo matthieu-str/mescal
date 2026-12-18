@@ -32,9 +32,11 @@ def activity(name, code, exchanges):
     }
 
 
-def technosphere_exc(name, amount, code, unit='kilometer'):
+def technosphere_exc(name, amount, code, unit='kilometer', database='esm_db'):
+    # Links between foreground layers point to the ESM database (relinked during the double-counting removal), other
+    # exchanges (background inputs, waste flows) point to the main database
     return {'name': name, 'product': name, 'location': 'CH', 'amount': amount, 'type': 'technosphere',
-            'code': code, 'unit': unit, 'database': 'esm_db'}
+            'code': code, 'unit': unit, 'database': database}
 
 
 dummy_db = [
@@ -105,7 +107,7 @@ base_model = [
 ]
 
 
-def make_esm(model_rows, tech_specifics=None, lci_db=None):
+def make_esm(model_rows, tech_specifics=None, lci_db=None, carbon_content_df=None):
     db = copy.deepcopy(lci_db if lci_db is not None else dummy_db)
     esm = ESM(
         mapping=mapping,
@@ -115,15 +117,15 @@ def make_esm(model_rows, tech_specifics=None, lci_db=None):
         esm_db_name='esm_db',
         main_database=Database(db_as_list=db),
         tech_specifics=tech_specifics,
-        carbon_content=carbon_content,
+        carbon_content=carbon_content if carbon_content_df is None else carbon_content_df,
     )
     esm.biosphere_db = Database(db_as_list=copy.deepcopy(biosphere_db))
     esm.df_activities_subject_to_double_counting = activities_subject_to_double_counting
     return esm, {a['code']: a for a in db}
 
 
-def run_carbon_balance(model_rows, tech_specifics=None, lci_db=None):
-    esm, db = make_esm(model_rows, tech_specifics, lci_db)
+def run_carbon_balance(model_rows, tech_specifics=None, lci_db=None, carbon_content_df=None):
+    esm, db = make_esm(model_rows, tech_specifics, lci_db, carbon_content_df)
     report = esm._solve_carbon_balance(write_carbon_balance_report=False, return_carbon_balance_report=True)
     return db, report
 
@@ -563,3 +565,175 @@ def test_carbon_balance_input_checks():
     esm.carbon_content = no_type
     with pytest.raises(ValueError, match='A carbon type must be added'):
         esm._solve_carbon_balance(write_carbon_balance_report=False)
+
+# Waste flows of the LCI dataset (negative technosphere exchanges), e.g., digester sludge of an anaerobic digestion
+C_SLUDGE, C_MSW = 0.0297, 0.302  # kg C / kg of waste
+C_LIMESTONE, C_METHANOL = 0.12, 0.375  # kg C / kg
+carbon_content_with_waste = pd.concat([
+    carbon_content.assign(Unit='kg C/kWh', Direction='Both'),
+    pd.DataFrame([
+        ['digester sludge', C_SLUDGE, 'Biogenic', 'kg C/kilogram', 'Output'],
+        ['municipal solid waste', C_MSW, 'Both', 'kg C/kilogram', None],  # empty direction: both sides
+        ['inert waste', 0, None, 'kg C/kilogram', 'Output'],
+        ['limestone', C_LIMESTONE, 'Fossil', 'kg C/kilogram', 'Input'],
+        ['methanol', C_METHANOL, 'Fossil', 'kg C/kilogram', 'Both'],
+    ], columns=['Flow', 'carbon_content', 'Type', 'Unit', 'Direction']),
+], ignore_index=True)
+
+
+def dataset_with_lci_flows(flows):
+    """Dummy dataset with background technosphere exchanges in the EURO 6 car (second layer, 0.7 km per km):
+    [(product, amount per km, unit)], with negative amounts for waste flows and positive amounts for inputs"""
+    lci_db = copy.deepcopy(dummy_db)
+    lci_db[2]['exchanges'] += [technosphere_exc(product, amount, f'W{i}', unit, database='ecoinvent')
+                               for i, (product, amount, unit) in enumerate(flows)]
+    return lci_db
+
+
+def dataset_with_waste(wastes):
+    """Same with waste outputs only, given with positive amounts"""
+    return dataset_with_lci_flows([(product, -amount, unit) for product, amount, unit in wastes])
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_waste_flow():
+    # Carbon leaving in a biogenic waste (digester sludge) is not emitted: biogenic emissions are reduced accordingly.
+    # The waste is in the second layer and per km (LCA unit): its carbon must be converted to kg C / pkm.
+    lci_db = dataset_with_waste([('digester sludge', 0.2, 'kilogram')])
+    esm, db = make_esm(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+    report = esm._solve_carbon_balance(write_carbon_balance_report=False, return_carbon_balance_report=True)
+
+    c_waste = 0.7 * 0.2 * C_SLUDGE * KM_PER_PKM  # kg C / pkm
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL - c_waste)
+    biogenic = report[report['Carbon type'] == 'Biogenic'].iloc[0]
+    assert biogenic['Carbon out (waste flows only) (kg C / ESM output unit)'] == pytest.approx(c_waste)
+    assert biogenic['Carbon out (products only) (kg C / ESM output unit)'] == pytest.approx(c_waste)
+    assert biogenic['Net carbon (kg C / ESM output unit)'] == pytest.approx(  # before correction
+        biogenic['Carbon out (emissions only) (kg C / ESM output unit)'] + c_waste - C_BIO_DIESEL)
+
+    # Waste flows are not modified: a second run adds nothing
+    n_flows = len(correction_flows(db))
+    esm._solve_carbon_balance(write_carbon_balance_report=False)
+    assert len(correction_flows(db)) == n_flows
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_waste_flow_both_types():
+    # A mixed waste ('Both') takes the carbon types of the inputs (80 % fossil, 20 % biogenic). A waste without carbon
+    # changes nothing.
+    lci_db = dataset_with_waste([('municipal solid waste', 0.01, 'kilogram'), ('inert waste', 1, 'kilogram')])
+    db, report = run_carbon_balance(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+
+    c_waste = 0.7 * 0.01 * C_MSW * KM_PER_PKM
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL - 0.8 * c_waste)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL - 0.2 * c_waste)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_waste_flow_missing_from_carbon_content():
+    # A waste flow missing from the carbon_content file is ignored, with a warning. Other negative technosphere flows
+    # (e.g., electricity as a by-product) are not reported as waste flows.
+    lci_db = dataset_with_waste([('unknown waste', 0.1, 'kilogram'), ('electricity, low voltage', 0.1, 'kilowatt hour')])
+    esm, db = make_esm(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+    warnings = []
+    esm.logger.warning = warnings.append  # the mescal logger does not propagate to pytest
+    esm._solve_carbon_balance(write_carbon_balance_report=False)
+
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL)
+    waste_warning = [w for w in warnings if w.startswith('Waste flows')]
+    assert len(waste_warning) == 1 and 'unknown waste' in waste_warning[0]
+    assert 'electricity, low voltage' not in waste_warning[0]
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_waste_flow_unit_mismatch():
+    lci_db = dataset_with_waste([('digester sludge', 0.2, 'cubic meter')])
+    with pytest.raises(ValueError, match='does not match the unit'):
+        run_carbon_balance(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+
+
+ELECTRIC_MODEL = [['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1], ['CAR_BIODIESEL_B20', 'ELECTRICITY_LV', -0.2]]
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_lci_input_with_esm_fuel():
+    # Process carbon out of the ESM scope (e.g., limestone in a kiln) in a technology with an ESM fuel: its carbon is
+    # an input of the balance, and its CO2 is kept on top of the fuel emissions
+    lci_db = dataset_with_lci_flows([('limestone', 0.01, 'kilogram')])
+    db, report = run_carbon_balance(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+
+    c_limestone = 0.7 * 0.01 * C_LIMESTONE * KM_PER_PKM  # kg C / pkm
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL + c_limestone)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL)
+    fossil = report[report['Carbon type'] == 'Fossil'].iloc[0]
+    assert fossil['Carbon in (LCI technosphere inputs) (kg C / ESM output unit)'] == pytest.approx(-c_limestone)
+    assert fossil['Carbon in (excl. LCI technosphere inputs) (kg C / ESM output unit)'] == pytest.approx(-C_DIESEL)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_lci_input_keeps_safeguard():
+    # No carbon input in the ESM: an LCI input (here, limestone) does not lift the safeguard, the existing emissions
+    # (which may come from carbon sources not covered by the carbon_content file) are kept
+    lci_db = dataset_with_lci_flows([('limestone', 0.01, 'kilogram')])
+    db, report = run_carbon_balance(ELECTRIC_MODEL, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+
+    assert correction_flows(db) == []
+    assert comment(report, 'Fossil').startswith('No carbon input detected')
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_layer_link_not_counted():
+    # The link from the first layer to the next foreground layer (relinked to the ESM database) is not an input, even
+    # if its product is in the carbon_content file: the next layer is scanned itself
+    lci_db = copy.deepcopy(dummy_db)
+    lci_db[0]['exchanges'][1].update(product='methanol', unit='kilogram')  # CAR_OP -> MARKET, database 'esm_db'
+    db, report = run_carbon_balance(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL)
+    assert (report['Carbon in (LCI technosphere inputs) (kg C / ESM output unit)'] == 0).all()
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_lci_input_missing_from_carbon_content():
+    # An input missing from the carbon_content file is ignored, with a warning. Links between foreground layers are not
+    # reported, even in kilograms.
+    lci_db = dataset_with_lci_flows([('unknown input', 0.1, 'kilogram')])
+    lci_db[0]['exchanges'][1].update(product='sulfate pulp', unit='kilogram')  # layer link
+    esm, db = make_esm(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+    warnings = []
+    esm.logger.warning = warnings.append
+    esm._solve_carbon_balance(write_carbon_balance_report=False)
+
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL)
+    input_warning = [w for w in warnings if w.startswith('Input flows')]
+    assert len(input_warning) == 1 and 'unknown input' in input_warning[0]
+    assert 'sulfate pulp' not in input_warning[0]
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_direction():
+    # 'Output' flow (digester sludge) used as an input, e.g., by an incinerator whose ESM input (WASTE) already carries
+    # its carbon, and 'Input' flow (limestone) as a negative exchange: both are ignored, without warning. A flow with an
+    # empty direction (municipal solid waste) is counted on both sides.
+    lci_db = dataset_with_lci_flows([('digester sludge', 0.2, 'kilogram'), ('limestone', -0.01, 'kilogram'),
+                                     ('municipal solid waste', 0.01, 'kilogram')])
+    esm, db = make_esm(base_model, lci_db=lci_db, carbon_content_df=carbon_content_with_waste)
+    warnings = []
+    esm.logger.warning = warnings.append
+    report = esm._solve_carbon_balance(write_carbon_balance_report=False, return_carbon_balance_report=True)
+
+    c_msw = 0.7 * 0.01 * C_MSW * KM_PER_PKM  # input with no carbon output reference: fossil by default
+    assert direct_carbon(db, FOSSIL_FLOWS) == pytest.approx(C_DIESEL + c_msw)
+    assert direct_carbon(db, BIOGENIC_FLOWS) == pytest.approx(C_BIO_DIESEL)
+    assert (report['Carbon out (waste flows only) (kg C / ESM output unit)'] == 0).all()
+    assert not any(('digester sludge' in w) or ('limestone' in w) for w in warnings)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_wrong_direction():
+    wrong = carbon_content_with_waste.copy()
+    wrong.loc[wrong.Flow == 'digester sludge', 'Direction'] = 'Out'
+    with pytest.raises(ValueError, match='"Direction" column'):
+        run_carbon_balance(base_model, carbon_content_df=wrong)
