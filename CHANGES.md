@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+
+### Changed
+- **Breaking:** Migrate to the Brightway 2.5 interface. The `MultiLCA` class (`impact_assessment.py`) now uses `bw2calc.MultiLCA` with datapackages and integer node ids instead of the legacy `bw2calc.LCA` interface. Brightway 2 projects and libraries (`bw2calc` 1.x) are no longer supported; use `mescal<2` for those.
+- Updated the Brightway pins in `requirements.txt` (used for the documentation build) to their Brightway 2.5 versions.
+
 ## [1.2.5] - 2026-09-16
 
 ### Added
