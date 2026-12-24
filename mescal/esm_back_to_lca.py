@@ -208,7 +208,6 @@ def create_new_database_with_esm_results(
         self.logger.info("Relinking the energy flows of the ESM results database to itself...")
         self.connect_esm_results_to_database(
             create_new_db=False,
-            esm_results_db_name=esm_results_db_name,
             specific_db_name=esm_results_db_name,
         )
 
