@@ -1256,7 +1256,13 @@ class ESM:
         if return_type == 'name':
             return f'{tech}, {phase}'
         elif return_type == 'code':
-            return self.mapping[(self.mapping.Name == tech) & (self.mapping.Type == phase)].New_code.iloc[0]
+            try:
+                new_code = self.mapping[(self.mapping.Name == tech) & (self.mapping.Type == phase)].New_code.iloc[0]
+                return new_code
+            except IndexError:
+                raise ValueError(f"The new code of {tech} ({phase}) could not be found in the mapping file.")
+        else:
+            raise ValueError(f"return_type should be 'name' or 'code', {return_type} is not supported.")
 
     def _get_original_code(self) -> None:
         """
