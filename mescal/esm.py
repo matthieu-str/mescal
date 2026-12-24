@@ -1159,7 +1159,10 @@ class ESM:
             found_act = False
             co2_flow_type = re.search(r'\((.*?)\)', spec).group(1)
             for phase in ['Operation', 'Resource']:
-                activity_name_or_code = self._get_activity_name_or_code(tech=tech, return_type=return_type, phase=phase)
+                try:
+                    activity_name_or_code = self._get_activity_name_or_code(tech=tech, return_type=return_type, phase=phase)
+                except ValueError or IndexError:
+                    continue
                 if activity_name_or_code in [act[return_type] for act in db.db_as_list]:
                     found_act = True
                     if return_type == 'name':
