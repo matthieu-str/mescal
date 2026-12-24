@@ -16,7 +16,7 @@ def create_new_database_with_esm_results(
         return_database: bool = False,
         write_database: bool = True,
         remove_background_construction_flows: bool = True,
-        harmonize_efficiency_with_esm: bool = True,
+        harmonize_efficiency_with_esm: bool = None,
         harmonize_capacity_factor_with_esm: bool = False,
         esm_results_db_name: str = None,
         name_capacity_factor_difference_file: str = 'capacity_factor_differences',
@@ -37,7 +37,7 @@ def create_new_database_with_esm_results(
         time-steps. It should be set to False if the new database is meant to be shared or used as a standalone
         database.
     :param harmonize_efficiency_with_esm: if True, apply the efficiency correction to harmonize the LCI datasets with
-        the ESM assumptions
+        the ESM assumptions. When set to None (default), we apply the same as in create_esm_database.
     :param harmonize_capacity_factor_with_esm: if True, apply the capacity factor correction to harmonize the LCI
         datasets with the ESM assumptions. It should be set to False if the background construction flows are removed.
     :param esm_results_db_name: name of the new database with the ESM results
@@ -45,6 +45,9 @@ def create_new_database_with_esm_results(
     :param write_cp_report: if True, save a csv file reporting capacity factors differences in the results folder
     :return: database of the ESM results if return_database is True, else None
     """
+    # By default, the same harmonization as in create_esm_database
+    if harmonize_efficiency_with_esm is None:
+        harmonize_efficiency_with_esm = self.efficiency is not None
 
     if return_database is False and write_database is False and not self.multi_regional:
         raise ValueError('The new database should be either returned or written.')
