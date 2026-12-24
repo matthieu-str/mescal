@@ -18,6 +18,7 @@ def create_new_database_with_esm_results(
         remove_background_construction_flows: bool = True,
         harmonize_efficiency_with_esm: bool = None,
         harmonize_capacity_factor_with_esm: bool = False,
+        harmonize_carbon_balance_with_esm: bool = None,
         esm_results_db_name: str = None,
         name_capacity_factor_difference_file: str = 'capacity_factor_differences',
         write_cp_report: bool = True,
@@ -40,6 +41,9 @@ def create_new_database_with_esm_results(
         the ESM assumptions. When set to None (default), we apply the same as in create_esm_database.
     :param harmonize_capacity_factor_with_esm: if True, apply the capacity factor correction to harmonize the LCI
         datasets with the ESM assumptions. It should be set to False if the background construction flows are removed.
+    :param harmonize_carbon_balance_with_esm: if True, re-apply the carbon balance corrections of the ESM database
+        (correction flows of direct carbon emissions and removed carbon uptakes) to the new LCI datasets. When set
+        to None (default), we apply the same as in create_esm_database.
     :param esm_results_db_name: name of the new database with the ESM results
     :param name_capacity_factor_difference_file: name of the file to save the capacity factor differences
     :param write_cp_report: if True, save a csv file reporting capacity factors differences in the results folder
@@ -48,6 +52,8 @@ def create_new_database_with_esm_results(
     # By default, the same harmonization as in create_esm_database
     if harmonize_efficiency_with_esm is None:
         harmonize_efficiency_with_esm = self.efficiency is not None
+    if harmonize_carbon_balance_with_esm is None:
+        harmonize_carbon_balance_with_esm = self.carbon_content is not None
 
     if return_database is False and write_database is False and not self.multi_regional:
         raise ValueError('The new database should be either returned or written.')
@@ -165,7 +171,8 @@ def create_new_database_with_esm_results(
             db_type='esm results',
         )
 
-    elif (harmonize_efficiency_with_esm or harmonize_capacity_factor_with_esm) and not remove_background_construction_flows:
+    elif ((harmonize_efficiency_with_esm or harmonize_capacity_factor_with_esm or harmonize_carbon_balance_with_esm)
+          and not remove_background_construction_flows):
         # if we do not want to remove construction flows, but we want to harmonize the database with the ESM,
         # the background processes of markets should be recorded in the ESM results database following the
         # background search algorithm of the double-counting removal procedure. However, flows are NOT removed
@@ -177,19 +184,31 @@ def create_new_database_with_esm_results(
             db_type='esm results wo dcr',
         )
 
-    if harmonize_efficiency_with_esm:
+    if harmonize_efficiency_with_esm or harmonize_carbon_balance_with_esm:
         # Add ESM database to the main database (to retrieve the corrected datasets)
-        if self.esm_db is not None:
-            esm_db = self.esm_db
-        else:
-            esm_db = Database(self.esm_db_name)
-        self.main_database = self.main_database + esm_db
+        if self.esm_db is None:
+            self.esm_db = Database(self.esm_db_name)
+        self.main_database = self.main_database + self.esm_db
 
-        self.logger.info("Correcting efficiency differences between ESM and LCI datasets...")
-        self._correct_esm_and_lca_efficiency_differences(db_type='esm results', write_efficiency_report=False)
+        if harmonize_efficiency_with_esm:
+            self.logger.info("Correcting efficiency differences between ESM and LCI datasets...")
+            self._correct_esm_and_lca_efficiency_differences(db_type='esm results', write_efficiency_report=False)
+
+        if harmonize_carbon_balance_with_esm:
+            # The carbon balance is not solved again: its changes in the ESM database are re-applied to the new
+            # datasets. They were computed after the efficiency correction (if any) of create_esm_database, which must
+            # therefore be applied in the same way here.
+            if harmonize_efficiency_with_esm != (self.efficiency is not None):
+                raise ValueError(
+                    'The carbon balance corrections of the ESM database were computed '
+                    + ('with' if self.efficiency is not None else 'without')
+                    + ' the efficiency correction: harmonize_efficiency_with_esm should be the same as in '
+                      'create_esm_database for the corrections to be consistent.')
+            self.logger.info("Applying the carbon balance corrections to the ESM results database...")
+            self._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False)
 
         # Remove the ESM database from the main database
-        self.main_database = self.main_database - esm_db
+        self.main_database = self.main_database - self.esm_db
 
     if harmonize_capacity_factor_with_esm:
         self.logger.info("Correcting capacity factor differences between ESM and LCI datasets...")

@@ -2,11 +2,34 @@ import pandas as pd
 from .database import Database
 from pathlib import Path
 
+CORRECTION_FLOW_COMMENT = 'Correction flow added for carbon balance'
+REMOVED_UPTAKE_COMMENT = 'Set to zero: double counted with the carbon inputs of the ESM (carbon balance).'
+ACT_COMMENT = 'Correction flows of direct carbon emissions (CO2, CO, CH4) have been added for carbon balance.'
+
+# Biosphere flows of the carbon balance, and the emission flow (carbon category) they are counted in
+BIOSPHERE_CARBON_FLOWS = {
+    'Carbon dioxide, fossil': 'Carbon dioxide, fossil',
+    'Carbon dioxide, non-fossil': 'Carbon dioxide, biogenic',
+    'Carbon dioxide, non-fossil, resource correction': 'Carbon dioxide, biogenic',
+    'Carbon dioxide, to soil or biomass stock': 'Carbon dioxide, biogenic',
+    'Carbon dioxide, from soil or biomass stock': 'Carbon dioxide, biogenic',
+    'Carbon dioxide, in air': 'Carbon dioxide, biogenic',
+    'Carbon monoxide, fossil': 'Carbon monoxide, fossil',
+    'Carbon monoxide, non-fossil': 'Carbon monoxide, biogenic',
+    'Carbon monoxide, from soil or biomass stock': 'Carbon monoxide, biogenic',
+    'Methane, fossil': 'Methane, fossil',
+    'Methane, non-fossil': 'Methane, biogenic',
+    'Methane, from soil or biomass stock': 'Methane, biogenic',
+}
+UPTAKE_KW = ('in air', 'resource correction', 'to soil or biomass stock')  # resource-like carbon uptakes
+DOUBLE_COUNTED_UPTAKE_KW = ('in air', 'resource correction')  # resource-like uptakes double counted with ESM inputs
+
 def _solve_carbon_balance(
         self,
         write_carbon_balance_report: bool = True,
         return_carbon_balance_report: bool = False,
         co2_flows: list[str] = None,
+        db_type: str = 'esm',
 ) -> pd.DataFrame | None:
     """
     This method aims to correct the potential carbon imbalances occurring during the ESM-LCA coupling. The balance is
@@ -42,8 +65,23 @@ def _solve_carbon_balance(
         CO2 (output). They are accounted in the carbon balance like other inputs and products, but are never
         emissions. Any imbalance they cause (e.g., storage leak, losses in CO2 conversion) is corrected with CO2 only,
         not with CO or CH4. Default: flows of the carbon_content file starting with 'CO2'.
-    :return: a pandas dataframe summarizing the correction flows that have been added to LCI datasets.
+    :param db_type: type of database on which the carbon balance is applied, can be either 'esm' or 'esm results'.
+        With 'esm results', the balance is not solved again: the changes made in the ESM database (correction flows
+        and removed carbon uptakes) are re-applied to the corresponding datasets of the ESM results database.
+    :return: a pandas dataframe summarizing the correction flows that have been added to LCI datasets (with
+        'esm results', a dataframe listing the changes re-applied to the ESM results database).
     """
+    if db_type == 'esm results':
+        changes = _apply_carbon_balance_to_esm_results_db(self)
+        if write_carbon_balance_report:
+            Path(self.results_path_file).mkdir(parents=True, exist_ok=True)
+            changes.to_csv(f'{self.results_path_file}carbon_balance_esm_results.csv', index=False)
+        if return_carbon_balance_report:
+            return changes
+        return None
+    elif db_type != 'esm':
+        raise ValueError(f'db_type must be either "esm" or "esm results", not "{db_type}".')
+
     # Store frequently accessed instance variables in local variables inside a method if they don't need to be modified
     mapping = self.mapping
     unit_conversion = self.unit_conversion
@@ -132,7 +170,6 @@ def _solve_carbon_balance(
         (carbon_content.Type == 'Biogenic') & (carbon_content.carbon_content > 0)].Flow.unique()) + list(co2_flows)
     techs_with_double_counted_uptakes = set(
         model[model.Flow.isin(uptake_input_flows) & (model.Amount < 0)].Name) - set(no_carbon_balance_list)
-    double_counted_uptake_kw = ('in air', 'resource correction')
     removed_uptakes = {}  # kg C / ESM output unit, per technology
 
     carbon_emissions_dict = {}
@@ -176,53 +213,24 @@ def _solve_carbon_balance(
             # Every carbon emission is categorized between CO2, CO, and CH4
             # And between fossil and biogenic carbon
             for exc in [i for i in act['exchanges'] if i['type'] == 'biosphere']:
-                if exc['name'] in [
-                    'Carbon dioxide, fossil',
-                ]:
-                    c_category = 'Carbon dioxide, fossil'
-                elif exc['name'] in [
-                    'Carbon dioxide, non-fossil',
-                    'Carbon dioxide, non-fossil, resource correction',
-                    'Carbon dioxide, to soil or biomass stock',
-                    'Carbon dioxide, from soil or biomass stock',
-                    'Carbon dioxide, in air',
-                ]:
-                    c_category = 'Carbon dioxide, biogenic'
-                elif exc['name'] in ['Carbon monoxide, fossil']:
-                    c_category = 'Carbon monoxide, fossil'
-                elif exc['name'] in [
-                    'Carbon monoxide, non-fossil',
-                    'Carbon monoxide, from soil or biomass stock',
-                ]:
-                    c_category = 'Carbon monoxide, biogenic'
-                elif exc['name'] in ['Methane, fossil']:
-                    c_category = 'Methane, fossil'
-                elif exc['name'] in [
-                    'Methane, non-fossil',
-                    'Methane, from soil or biomass stock',
-                ]:
-                    c_category = 'Methane, biogenic'
-                else:
+                c_category = BIOSPHERE_CARBON_FLOWS.get(exc['name'])
+                if c_category is None:
                     continue
 
                 # Carbon uptakes (i.e., carbon inputs) are resource-like flows (e.g., 'Carbon dioxide, in air'), or
                 # negative emissions (e.g., captured CO2 in premise DAC datasets or after change_dac_biogenic_carbon_flow).
                 # Correction flows added by this method are emissions, even when they are negative.
-                uptake_kw = ('in air', 'resource correction', 'to soil or biomass stock')
-                is_resource_uptake = any(k in exc['name'] for k in uptake_kw)
+                is_resource_uptake = any(k in exc['name'] for k in UPTAKE_KW)
                 is_negative_emission = (
                         (exc['amount'] < 0) & (not is_resource_uptake)
-                        & (exc.get('comment') != 'Correction flow added for carbon balance')
+                        & (exc.get('comment') != CORRECTION_FLOW_COMMENT)
                 )
                 amount = layer_amount * exc['amount'] * unit_conversion_factor * (-1 if is_resource_uptake else 1)
 
-                if (tech in techs_with_double_counted_uptakes) & (
-                        any(k in exc['name'] for k in double_counted_uptake_kw) | is_negative_emission):
-                    if exc['amount'] != 0:
-                        removed_uptakes[tech] = removed_uptakes.get(tech, 0) - amount * carbon_content_dict[c_category]
-                        exc['amount'] = 0
-                        exc['comment'] = ('Set to zero: double counted with the carbon inputs of the ESM '
-                                          '(carbon balance). ' + (exc.get('comment') or '')).strip()
+                if (tech in techs_with_double_counted_uptakes) & _is_double_counted_uptake(exc):
+                    removed_uptakes[tech] = removed_uptakes.get(tech, 0) - amount * carbon_content_dict[c_category]
+                    exc['amount'] = 0
+                    exc['comment'] = (REMOVED_UPTAKE_COMMENT + ' ' + (exc.get('comment') or '')).strip()
                 elif is_resource_uptake | is_negative_emission:
                     carbon_uptakes_dict[tech][c_category] += amount
                 else:
@@ -342,7 +350,7 @@ def _solve_carbon_balance(
         for name, group in existing_emissions.groupby(level=['Name', 'Species']).sum().groupby(level='Name')
     }
     # Adding correction flows in the datasets that present an imbalance
-    act_comment = 'Correction flows of direct carbon emissions (CO2, CO, CH4) have been added for carbon balance.'
+    act_comment = ACT_COMMENT
     carbon_balance_report = []
     positive_imbalance_technos = []
 
@@ -413,22 +421,7 @@ def _solve_carbon_balance(
             if abs(amount) < 1e-12:
                 continue
 
-            categories = ('air',)
-            code = [i for i in biosphere_db.db_as_list if i['name'] == name and i['categories'] == categories][0]['code']
-
-            act['exchanges'].append({
-                'type': 'biosphere',
-                'amount': amount,
-                'name': name,
-                'code': code,
-                'database': biosphere_db_name,
-                'input': (biosphere_db_name, code),
-                'unit': 'kilogram',
-                'categories': categories,
-                'product': None,
-                'location': None,
-                'comment': 'Correction flow added for carbon balance',
-            })
+            act['exchanges'].append(_correction_flow(name, amount, biosphere_db, biosphere_db_name))
 
         if any(abs(v) >= 1e-12 for v in corrections.values()) and act_comment not in (act.get('comment') or ''):
             act['comment'] = (act_comment + ' ' + (act.get('comment') or '')).strip()
@@ -546,3 +539,159 @@ def _split_both_flows(carbon_balance: pd.DataFrame, carbon_emission_flows: list[
         carbon_balance[carbon_balance['Type'] != 'Both'],
         both.drop(columns=['Side', 'Share']),
     ], ignore_index=True)
+
+def _apply_carbon_balance_to_esm_results_db(self) -> pd.DataFrame:
+    """
+    Re-apply the changes of the carbon balance to the ESM results database, from the carbon balance report written when
+    creating the ESM database (carbon_balance.csv in the results folder). The datasets of the ESM results database are
+    new copies of the original LCI datasets, so the carbon balance is not solved again: the same changes are made, after
+    the efficiency correction (if applied, similarly as in the ESM database).
+    - Correction flows (CO2, CO, CH4) of the report are added to the first layer of each technology, found by its code
+      (New_code in the mapping), as its name is changed in the ESM results database (technology name, and the year if
+      needed).
+    - For technologies with removed carbon uptakes in the report, the uptakes double-counted with the ESM inputs are set
+      to zero again, with the same rule as in the ESM database, in the first layer and in the other foreground layers
+      (activities subject to double counting, found by name, product and location, which are not changed in the ESM
+      results database).
+    This function is called by _solve_carbon_balance with db_type='esm results'.
+
+    :return: dataframe listing the changes made in the ESM results database
+    """
+    report_path = Path(f'{self.results_path_file}carbon_balance.csv')
+    if not report_path.is_file():
+        raise FileNotFoundError(
+            f'The carbon balance report ({report_path}) is needed to harmonize the carbon balance of the ESM results '
+            f'database: write it when creating the ESM database (by providing the carbon_content file), or set '
+            f'harmonize_carbon_balance_with_esm to False in create_new_database_with_esm_results.')
+    report = pd.read_csv(report_path)
+    report = report[report['Carbon type'].isin(['Fossil', 'Biogenic'])]  # 'Both' rows are the sums of the two types
+
+    correction_columns = {
+        'CO2': 'CO2 correction flow (kg CO2 / LCA output unit)',
+        'CO': 'CO correction flow (kg CO / LCA output unit)',
+        'CH4': 'CH4 correction flow (kg CH4 / LCA output unit)',
+    }
+    correction_flow_names = {
+        ('CO2', 'Fossil'): 'Carbon dioxide, fossil', ('CO2', 'Biogenic'): 'Carbon dioxide, non-fossil',
+        ('CO', 'Fossil'): 'Carbon monoxide, fossil', ('CO', 'Biogenic'): 'Carbon monoxide, non-fossil',
+        ('CH4', 'Fossil'): 'Methane, fossil', ('CH4', 'Biogenic'): 'Methane, non-fossil',
+    }
+    corrections_per_tech = {}  # in the order of the report, i.e., the order of the ESM database
+    for _, row in report.iterrows():
+        for species, column in correction_columns.items():
+            if abs(row[column]) >= 1e-12:
+                corrections_per_tech.setdefault(row['Name'], []).append(
+                    (correction_flow_names[(species, row['Carbon type'])], row[column]))
+    techs_with_removed_uptakes = set(report[report['Removed carbon uptakes (kg C / ESM output unit)'] != 0].Name)
+
+    if len(corrections_per_tech) + len(techs_with_removed_uptakes) == 0:
+        self.logger.warning('No carbon balance changes found in the carbon balance report: the ESM results database is '
+                            'not changed.')
+        return pd.DataFrame(columns=['Activity', 'Code', 'Flow', 'Amount', 'Change'])
+
+    mapping = self.mapping
+    esm_results_db_name = self.esm_results_db_name
+    biosphere_db_name = self.biosphere_db_name
+    if self.biosphere_db is None:
+        self.biosphere_db = Database(biosphere_db_name)
+    biosphere_db = self.biosphere_db
+
+    if len(techs_with_removed_uptakes) > 0:
+        if self.df_activities_subject_to_double_counting is None:
+            self.df_activities_subject_to_double_counting = pd.read_csv(
+                f"{self.results_path_file}activities_subject_to_double_counting.csv")
+        activities_subject_to_double_counting = self.df_activities_subject_to_double_counting
+        # The ESM database gives the name, product and location of the foreground layers
+        esm_db = self.esm_db if self.esm_db is not None else Database(self.esm_db_name)
+        esm_dict_code = {a['code']: a for a in esm_db.db_as_list}
+
+    # Computed once, as the database dictionaries are rebuilt at each call
+    results_acts = [a for a in self.main_database.db_as_list if a['database'] == esm_results_db_name]
+    results_dict_code = {a['code']: a for a in results_acts}
+    results_dict_name = {(a['name'], a['reference product'], a['location']): a for a in results_acts}
+
+    changes = []
+    layers_not_found = set()
+
+    for tech in [t for t in report.Name.unique() if t in corrections_per_tech or t in techs_with_removed_uptakes]:
+        tech_new_code = mapping[(mapping['Name'] == tech) & (mapping['Type'] == 'Operation')]['New_code'].iloc[0]
+        if tech_new_code not in results_dict_code:
+            continue  # no production in the ESM results: no dataset in the ESM results database
+        act = results_dict_code[tech_new_code]
+
+        # Carbon uptakes set to zero again, in all the foreground layers, before adding the correction flows
+        if tech in techs_with_removed_uptakes:
+            layers = {id(act): act}
+            codes = activities_subject_to_double_counting[
+                (activities_subject_to_double_counting['Name'] == tech)
+                & (activities_subject_to_double_counting['Type'] == 'Operation')
+            ]['Activity code']
+            for code in [c for c in codes if c != tech_new_code]:
+                esm_layer = esm_dict_code.get(code)
+                key = None if esm_layer is None else (
+                    esm_layer['name'], esm_layer['reference product'], esm_layer['location'])
+                if key in results_dict_name:
+                    layers[id(results_dict_name[key])] = results_dict_name[key]
+                else:
+                    layers_not_found.add(code if esm_layer is None else esm_layer['name'])
+            for layer in layers.values():
+                for exc in layer['exchanges']:
+                    if (exc['type'] == 'biosphere' and exc['name'] in BIOSPHERE_CARBON_FLOWS
+                            and _is_double_counted_uptake(exc)):
+                        changes.append([layer['name'], layer['code'], exc['name'], -exc['amount'],
+                                        'Removed carbon uptake'])
+                        exc['amount'] = 0
+                        exc['comment'] = (REMOVED_UPTAKE_COMMENT + ' ' + (exc.get('comment') or '')).strip()
+
+        # Correction flows, added once (the dataset might already contain them if this function was run before)
+        if tech in corrections_per_tech:
+            if any(e.get('comment') == CORRECTION_FLOW_COMMENT for e in act['exchanges']):
+                self.logger.warning(f'Correction flows for carbon balance are already in {act["name"]}: they have '
+                                    f'not been added again.')
+            else:
+                for name, amount in corrections_per_tech[tech]:
+                    act['exchanges'].append(_correction_flow(name, amount, biosphere_db, biosphere_db_name))
+                    changes.append([act['name'], act['code'], name, amount, 'Correction flow'])
+                if ACT_COMMENT not in (act.get('comment') or ''):
+                    act['comment'] = (ACT_COMMENT + ' ' + (act.get('comment') or '')).strip()
+
+    if len(layers_not_found) > 0:
+        self.logger.warning('Foreground layers of technologies with removed carbon uptakes that are not in the ESM '
+                            'results database (their uptakes, if any, remain in the background database): '
+                            f'{sorted(layers_not_found)}')
+
+    return pd.DataFrame(changes, columns=['Activity', 'Code', 'Flow', 'Amount', 'Change'])
+
+
+def _is_double_counted_uptake(exc: dict) -> bool:
+    """
+    Carbon uptake of an LCI dataset that is double counted with the carbon inputs of the ESM (biogenic carbon or CO2
+    inputs), for a biosphere flow of the carbon balance: resource-like uptakes (e.g., 'Carbon dioxide, in air'), or
+    negative emissions (e.g., captured CO2 in premise DAC datasets), correction flows of the carbon balance excepted.
+    The same rule is used for the ESM database and the ESM results database.
+    """
+    if exc['amount'] == 0:
+        return False
+    if any(k in exc['name'] for k in DOUBLE_COUNTED_UPTAKE_KW):
+        return True
+    return (exc['amount'] < 0 and not any(k in exc['name'] for k in UPTAKE_KW)
+            and exc.get('comment') != CORRECTION_FLOW_COMMENT)
+
+
+def _correction_flow(name: str, amount: float, biosphere_db: Database, biosphere_db_name: str) -> dict:
+    """Correction flow (emission to air) of the carbon balance"""
+    categories = ('air',)
+    code = [i for i in biosphere_db.db_as_list if i['name'] == name and i['categories'] == categories][0]['code']
+    return {
+        'type': 'biosphere',
+        'amount': amount,
+        'name': name,
+        'code': code,
+        'database': biosphere_db_name,
+        'input': (biosphere_db_name, code),
+        'unit': 'kilogram',
+        'categories': categories,
+        'product': None,
+        'location': None,
+        'comment': CORRECTION_FLOW_COMMENT,
+    }

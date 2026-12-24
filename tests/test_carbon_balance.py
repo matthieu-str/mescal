@@ -737,3 +737,186 @@ def test_carbon_balance_wrong_direction():
     wrong.loc[wrong.Flow == 'digester sludge', 'Direction'] = 'Out'
     with pytest.raises(ValueError, match='"Direction" column'):
         run_carbon_balance(base_model, carbon_content_df=wrong)
+
+
+# ESM results database: the changes of the carbon balance in the ESM database are re-applied to the new datasets
+RESULTS_DB = 'esm_db_results'
+RESULTS_CODES = {'CAR_OP': 'CAR_OP', 'MARKET': 'R_MARKET', 'CAR_A': 'R_CAR_A', 'CAR_B': 'R_CAR_B'}
+
+
+def results_db_from(lci_db):
+    """Datasets as built by create_new_database_with_esm_results: new copies of the original (uncorrected) datasets.
+    The first layer keeps its code (New_code) but gets a new name, the other layers get new codes but keep their names."""
+    res = copy.deepcopy(lci_db)
+    for act in res:
+        act['database'] = RESULTS_DB
+        if act['code'] == 'CAR_OP':
+            act['name'] += ' (CAR_BIODIESEL_B20)'
+        act['code'] = RESULTS_CODES[act['code']]
+        for exc in act['exchanges']:
+            if exc['type'] in ('production', 'technosphere') and exc['code'] in RESULTS_CODES:
+                exc['code'], exc['database'] = RESULTS_CODES[exc['code']], RESULTS_DB
+    return res
+
+
+def without_exchange_comments(lci_db):
+    """ESM database as loaded from Brightway: exchange comments are lost when extracted with wurst"""
+    db = copy.deepcopy(list(lci_db))
+    for act in db:
+        for exc in act['exchanges']:
+            exc.pop('comment', None)
+    return db
+
+
+def run_esm_results(model_rows, results_path, lci_db=None, results_db=None):
+    """Carbon balance on the ESM database (report written in results_path), then re-applied to the ESM results database
+    from the report. The ESM database is used without its exchange comments, as when it is loaded from Brightway."""
+    lci_db = lci_db if lci_db is not None else dummy_db
+    esm, db = make_esm(model_rows, lci_db=lci_db)
+    esm.results_path_file = f'{results_path}/'
+    esm._solve_carbon_balance()
+    esm_db = Database(db_as_list=without_exchange_comments(db.values()))
+    res = results_db if results_db is not None else results_db_from(lci_db)
+    esm.main_database = Database(db_as_list=res + esm_db.db_as_list)
+    esm.esm_db = esm_db
+    warnings = []
+    esm.logger.warning = warnings.append
+    changes = esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False,
+                                        return_carbon_balance_report=True)
+    res_by_layer = {code: a for code in LAYERS for a in res if a['code'] == RESULTS_CODES[code]}
+    return esm, esm_db, db, res_by_layer, changes, warnings
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_same_emissions(tmp_path):
+    # The new datasets get the same correction flows as the ESM database: same direct emissions, per carbon type and
+    # species, although the first layer has another name
+    esm, esm_db, db, res, changes, warnings = run_esm_results(base_model, tmp_path)
+
+    for f in FOSSIL_FLOWS + BIOGENIC_FLOWS:
+        assert direct_carbon(res, [f]) == pytest.approx(direct_carbon(db, [f]))
+    assert sorted(n for n, _ in correction_flows(res)) == sorted(n for n, _ in correction_flows(db))
+    assert res['CAR_OP']['name'] == 'CAR_BIODIESEL_B20, Operation (CAR_BIODIESEL_B20)'
+    assert 'have been added for carbon balance' in res['CAR_OP']['comment']
+    assert len([e for e in res['CAR_A']['exchanges'] if e['type'] == 'biosphere']) == 5  # lower layers untouched
+    assert (changes.Change == 'Correction flow').sum() == 6
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_removed_uptakes(tmp_path):
+    # Uptakes set to zero in the lower layers of the ESM database (matched by name) are set to zero in the new datasets
+    model = [['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1], ['CAR_BIODIESEL_B20', 'BIO_DIESEL', -0.5]]
+    esm, esm_db, db, res, changes, warnings = run_esm_results(model, tmp_path, lci_db=digestion_like_db())
+
+    assert uptake_amounts(res) == [0, 0]
+    assert direct_carbon(res, BIOGENIC_FLOWS) == pytest.approx(direct_carbon(db, BIOGENIC_FLOWS))
+    assert (changes.Change == 'Removed carbon uptake').sum() == 2
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_negative_emission_uptake(tmp_path):
+    # Negative emission uptake (e.g., CO2_TO_DIESEL): only the negative exchange of the flow is set to zero
+    lci_db = copy.deepcopy(dummy_db)
+    for act in [a for a in lci_db if a['code'] in ['CAR_A', 'CAR_B']]:
+        act['exchanges'] = [e for e in act['exchanges'] if e['type'] != 'biosphere'] + [
+            biosphere_exc(CO2_F, -0.40, 'Y1'), biosphere_exc(CO2_F, 0.05, 'Y1')]
+    model = [['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1], ['CAR_BIODIESEL_B20', 'CO2_C', -0.1],
+             ['CAR_BIODIESEL_B20', 'DIESEL', 0.3]]
+    esm, esm_db, db, res, changes, warnings = run_esm_results(model, tmp_path, lci_db=lci_db)
+
+    assert [e['amount'] for e in res['CAR_A']['exchanges'] if e['type'] == 'biosphere'] == [0, 0.05]
+    assert direct_carbon(res, FOSSIL_FLOWS + BIOGENIC_FLOWS) == pytest.approx(
+        direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS))
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_second_run_adds_nothing(tmp_path):
+    esm, esm_db, db, res, changes, warnings = run_esm_results(base_model, tmp_path)
+    esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False)
+    assert len(correction_flows(res)) == 6
+    assert any('already in' in w for w in warnings)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_technology_without_production(tmp_path):
+    # No dataset in the ESM results database (no production): nothing is done, without error
+    esm, esm_db, db, res, changes, warnings = run_esm_results(base_model, tmp_path, results_db=[])
+    assert len(changes) == 0
+    assert not any('No carbon balance changes found' in w for w in warnings)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_wrong_db_type():
+    with pytest.raises(ValueError, match='db_type must be'):
+        make_esm(base_model)[0]._solve_carbon_balance(db_type='esm result', write_carbon_balance_report=False)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_loads_esm_db(monkeypatch, tmp_path):
+    # Without self.esm_db (e.g., ESM database created in a previous session), the ESM database is loaded by its name,
+    # to find the foreground layers of technologies with removed uptakes
+    model = [['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1], ['CAR_BIODIESEL_B20', 'BIO_DIESEL', -0.5]]
+    esm, db = make_esm(model, lci_db=digestion_like_db())
+    esm.results_path_file = f'{tmp_path}/'
+    esm._solve_carbon_balance()
+    esm_db = Database(db_as_list=without_exchange_comments(db.values()))
+    res = results_db_from(digestion_like_db())
+    esm.main_database = Database(db_as_list=res)
+    esm.esm_db = None
+    loaded = []
+    monkeypatch.setattr('mescal.carbon_balance.Database', lambda name: loaded.append(name) or esm_db)
+    esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False)
+
+    assert loaded == ['esm_db']
+    res_by_layer = {code: a for code in LAYERS for a in res if a['code'] == RESULTS_CODES[code]}
+    assert uptake_amounts(res_by_layer) == [0, 0]
+    assert direct_carbon(res_by_layer, FOSSIL_FLOWS + BIOGENIC_FLOWS) == pytest.approx(
+        direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS))
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_without_removed_uptakes_does_not_load_esm_db(monkeypatch, tmp_path):
+    # Correction flows only: the report is enough, the ESM database is not needed
+    esm, db = make_esm(base_model)
+    esm.results_path_file = f'{tmp_path}/'
+    esm._solve_carbon_balance()
+    res = results_db_from(dummy_db)
+    esm.main_database = Database(db_as_list=res)
+    esm.esm_db = None
+    monkeypatch.setattr('mescal.carbon_balance.Database', lambda name: pytest.fail(f'{name} should not be loaded'))
+    esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False)
+
+    res_by_layer = {code: a for code in LAYERS for a in res if a['code'] == RESULTS_CODES[code]}
+    assert direct_carbon(res_by_layer, FOSSIL_FLOWS + BIOGENIC_FLOWS) == pytest.approx(
+        direct_carbon(db, FOSSIL_FLOWS + BIOGENIC_FLOWS))
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_missing_report(tmp_path):
+    esm, db = make_esm(base_model)
+    esm.results_path_file = f'{tmp_path}/'
+    esm.main_database = Database(db_as_list=results_db_from(dummy_db))
+    with pytest.raises(FileNotFoundError, match='carbon balance report'):
+        esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False)
+
+
+@pytest.mark.tags("workflow")
+def test_carbon_balance_esm_results_db_report_without_changes(tmp_path):
+    # No correction flow and no removed uptake in the report (e.g., balanced technology): nothing is changed
+    esm, db = make_esm([['CAR_BIODIESEL_B20', 'MOB_PRIVATE', 1], ['CAR_BIODIESEL_B20', 'BIO_DIESEL', -0.5]],
+                       lci_db=digestion_like_db())
+    esm.results_path_file = f'{tmp_path}/'
+    esm._solve_carbon_balance()
+    report = pd.read_csv(f'{tmp_path}/carbon_balance.csv')
+    report[[c for c in report.columns if 'correction flow' in c or 'Removed carbon uptakes' in c]] = 0.0
+    report.to_csv(f'{tmp_path}/carbon_balance.csv', index=False)
+    res = results_db_from(digestion_like_db())
+    esm.main_database = Database(db_as_list=res)
+    warnings = []
+    esm.logger.warning = warnings.append
+    changes = esm._solve_carbon_balance(db_type='esm results', write_carbon_balance_report=False,
+                                        return_carbon_balance_report=True)
+
+    assert len(changes) == 0
+    assert res == results_db_from(digestion_like_db())
+    assert any('No carbon balance changes found' in w for w in warnings)

@@ -1,8 +1,10 @@
+import copy
 import pandas as pd
 import pytest
 from mescal.esm import ESM
 from mescal.database import Database, Dataset
 from mescal.utils import random_code
+from mescal.carbon_balance import CORRECTION_FLOW_COMMENT, REMOVED_UPTAKE_COMMENT
 
 dummy_db = [
     {
@@ -436,10 +438,9 @@ def test_create_new_database_with_esm_results():
         esm_results=esm_results,
         return_database=True,
         write_database=False,
-        harmonize_efficiency_with_esm=False,
         harmonize_capacity_factor_with_esm=False,
         remove_background_construction_flows=True,
-    )
+    )  # no efficiency or carbon_content: no efficiency nor carbon balance harmonization by default
 
     full_db = esm_with_res_db + esm.main_database
     new_db_dict_name = full_db.db_as_dict_name
@@ -509,6 +510,7 @@ def test_correct_esm_and_lca_capacity_factor_differences():
         return_database=True,
         write_database=False,
         harmonize_efficiency_with_esm=False,
+        harmonize_carbon_balance_with_esm=False,
         harmonize_capacity_factor_with_esm=True,
         remove_background_construction_flows=False,
         write_cp_report=False,
@@ -538,3 +540,71 @@ def test_correct_esm_and_lca_capacity_factor_differences():
             i+=1
             assert exc['amount'] == 0.005 * (1/10) / (15 * 25)  # Adjusted for capacity factor difference
     assert i == 1
+
+@pytest.mark.tags("workflow")
+def test_create_new_database_with_esm_results_carbon_balance(tmp_path):
+    # With a carbon_content file, the carbon balance is harmonized by default, as in create_esm_database: the changes
+    # listed in the carbon balance report are re-applied to the new datasets, although their names differ. The ESM
+    # database has no exchange comments, as when it is loaded from Brightway.
+    lci_db = copy.deepcopy(dummy_db)
+    in_air = {'name': 'Carbon dioxide, in air', 'categories': ('natural resource', 'in air'), 'amount': 0.1,
+              'type': 'biosphere', 'unit': 'kilogram', 'database': 'biosphere3', 'code': 'in_air',
+              'input': ('biosphere3', 'in_air')}
+    [a for a in lci_db if a['code'] == '33333'][0]['exchanges'].append(in_air)  # heat production by heat pump
+
+    new_code = mapping[(mapping.Name == 'HEAT_PUMP') & (mapping.Type == 'Operation')].New_code.iloc[0]
+    esm_db = [  # ESM database after the carbon balance: first layer (code New_code) and a lower layer
+        {'name': 'HEAT_PUMP, Operation', 'reference product': 'heat', 'location': 'CH', 'unit': 'megajoule',
+         'database': 'esm_db', 'code': new_code, 'exchanges': []},
+        {'name': 'heat production by heat pump', 'reference product': 'heat', 'location': 'CH', 'unit': 'megajoule',
+         'database': 'esm_db', 'code': 'esm_33333', 'exchanges': [dict(in_air, amount=0)]},
+    ]
+    # Carbon balance report of the ESM database: only the 'Fossil' and 'Biogenic' rows are used ('Both' is their sum)
+    removed, co2 = 'Removed carbon uptakes (kg C / ESM output unit)', 'CO2 correction flow (kg CO2 / LCA output unit)'
+    co, ch4 = 'CO correction flow (kg CO / LCA output unit)', 'CH4 correction flow (kg CH4 / LCA output unit)'
+    pd.DataFrame([
+        ['HEAT_PUMP', 'Biogenic', 0.01, 0.0, 0.0, 0.0],
+        ['HEAT_PUMP', 'Both', 0.01, 0.05, 0.0, 0.0],
+        ['HEAT_PUMP', 'Fossil', 0.0, 0.05, 0.0, 0.0],
+    ], columns=['Name', 'Carbon type', removed, co2, co, ch4]).to_csv(tmp_path / 'carbon_balance.csv', index=False)
+
+    esm = ESM(
+        mapping=mapping,
+        model=model,
+        unit_conversion=unit_conversion,
+        mapping_esm_flows_to_CPC_cat=mapping_esm_flows_to_CPC,
+        esm_db_name="esm_db",
+        esm_location="CH",
+        locations_ranking=["CH", "RER", "GLO"],
+        accepted_locations=["CH"],
+        main_database=Database(db_as_list=lci_db),
+        carbon_content=pd.DataFrame(columns=['Flow', 'carbon_content', 'Type']),
+        results_path_file=f'{tmp_path}/',
+    )
+    esm.esm_db = Database(db_as_list=esm_db)
+    esm.biosphere_db = Database(db_as_list=[
+        {'name': 'Carbon dioxide, fossil', 'categories': ('air',), 'code': 'co2', 'database': 'biosphere3'}])
+    esm.df_activities_subject_to_double_counting = pd.DataFrame(
+        [['HEAT_PUMP', 'esm_33333', 1.0, 'Operation']], columns=['Name', 'Activity code', 'Amount', 'Type'])
+    esm.df_flows_set_to_zero = pd.DataFrame()  # not needed for this test
+    esm.double_counting_removal_amount = pd.DataFrame()  # not needed for this test
+
+    esm_with_res_db = esm.create_new_database_with_esm_results(
+        esm_results=esm_results,
+        return_database=True,
+        write_database=False,
+        harmonize_capacity_factor_with_esm=False,
+        remove_background_construction_flows=True,
+    )
+    res_dict = esm_with_res_db.db_as_dict_name
+
+    first_layer = res_dict['market for heat production by heat pump (HEAT_PUMP)', 'heat', 'CH', 'esm_db_results']
+    assert first_layer['code'] == new_code
+    corrections = [e for e in first_layer['exchanges'] if e.get('comment') == CORRECTION_FLOW_COMMENT]
+    assert [(e['name'], e['amount'], e['input']) for e in corrections] == [
+        ('Carbon dioxide, fossil', 0.05, ('biosphere3', 'co2'))]
+    lower_layer = res_dict['heat production by heat pump', 'heat', 'CH', 'esm_db_results']
+    uptakes = [e for e in lower_layer['exchanges'] if e['name'] == 'Carbon dioxide, in air']
+    assert [e['amount'] for e in uptakes] == [0]
+    assert uptakes[0]['comment'].startswith(REMOVED_UPTAKE_COMMENT)
+    assert in_air['amount'] == 0.1  # the original database is not modified
