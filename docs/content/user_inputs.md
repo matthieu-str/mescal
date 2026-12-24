@@ -7,9 +7,8 @@ For any question or remark about this data, please contact the maintainers of _m
 ## Mapping between ESM technologies and LCI datasets
 
 The mapping file links the ESM technologies, resources and vectors with LCI datasets. Here, we present a generic mapping 
-between typical ESM technologies, resources and vectors, with LCI datasets from [ecoinvent 3.10.1](https://support.ecoinvent.org/ecoinvent-version-3.10.1) (cut-off), 
-complemented with additional datasets from [premise](https://github.com/polca/premise) (see [this notebook](https://github.com/matthieu-str/mescal/blob/master/dev/import_premise_db.ipynb)) and [carculator_truck](https://github.com/Laboratory-for-Energy-Systems-Analysis/carculator_truck) 
-(see [this notebook](https://github.com/matthieu-str/mescal/blob/master/dev/carculator.ipynb)).
+between typical ESM technologies, resources and vectors, with LCI datasets from [ecoinvent 3.12](https://support.ecoinvent.org/ecoinvent-version-3.10.1) (cut-off), 
+complemented with additional datasets from [premise](https://github.com/polca/premise) (see [this notebook](https://github.com/matthieu-str/mescal/blob/master/dev/import_premise_db.ipynb)).
 
 The table below has the following columns:
 - **Name**: Name of the ESM technology, resource or vector.
@@ -109,7 +108,7 @@ document.addEventListener('DOMContentLoaded', function() {
 ## Energy System Model
 
 The technologies and resources presented in the mapping files above correspond to those used in the Energy System 
-Model (ESM).
+Model (ESM). This data comes from [EnergyScope-Québec](https://github.com/CIRAIG/EnergyScope-Quebec).
 
 The table below has the following columns:
 - **Name**: Name of the ESM technology.

@@ -71,15 +71,15 @@ Hydrogen from Biomass Gasification Entrained Flow with Carbon Capture,CO2 emissi
 Hydrogen from Biomass Gasification Entrained Flow with Carbon Capture,Electricity (low voltage),0.034
 Hydrogen from Biomass Gasification Entrained Flow with Carbon Capture,Hydrogen (medium pressure),1.0
 Hydrogen from Biomass Gasification Entrained Flow with Carbon Capture,Woody biomass,-2.422
-Hydrogen from Biomass Gasification Fuidized Bed ,CO2 emission (from carbon-intensive fields),0.745
-Hydrogen from Biomass Gasification Fuidized Bed ,Electricity (low voltage),0.064
-Hydrogen from Biomass Gasification Fuidized Bed ,Hydrogen (medium pressure),1.0
-Hydrogen from Biomass Gasification Fuidized Bed ,Woody biomass,-2.662
-Hydrogen from Biomass Gasification Fuidized Bed with Carbon Capture,Captured CO2,0.964
-Hydrogen from Biomass Gasification Fuidized Bed with Carbon Capture,CO2 emission (from nonconcentrated spot sources),0.107
-Hydrogen from Biomass Gasification Fuidized Bed with Carbon Capture,Electricity (low voltage),0.064
-Hydrogen from Biomass Gasification Fuidized Bed with Carbon Capture,Hydrogen (medium pressure),1.0
-Hydrogen from Biomass Gasification Fuidized Bed with Carbon Capture,Woody biomass,-3.06
+Hydrogen from Biomass Gasification Fluidized Bed ,CO2 emission (from carbon-intensive fields),0.745
+Hydrogen from Biomass Gasification Fluidized Bed ,Electricity (low voltage),0.064
+Hydrogen from Biomass Gasification Fluidized Bed ,Hydrogen (medium pressure),1.0
+Hydrogen from Biomass Gasification Fluidized Bed ,Woody biomass,-2.662
+Hydrogen from Biomass Gasification Fluidized Bed with Carbon Capture,Captured CO2,0.964
+Hydrogen from Biomass Gasification Fluidized Bed with Carbon Capture,CO2 emission (from nonconcentrated spot sources),0.107
+Hydrogen from Biomass Gasification Fluidized Bed with Carbon Capture,Electricity (low voltage),0.064
+Hydrogen from Biomass Gasification Fluidized Bed with Carbon Capture,Hydrogen (medium pressure),1.0
+Hydrogen from Biomass Gasification Fluidized Bed with Carbon Capture,Woody biomass,-3.06
 "Construction, renovation, and demolition wood waste",CO2 emission (from nonconcentrated spot sources),-0.388235
 "Construction, renovation, and demolition wood waste",Woody biomass,1.0
 Municipal sludge,CO2 emission (from nonconcentrated spot sources),-0.388235
@@ -93,9 +93,9 @@ Pulp and paper mill residues,Wet biomass,1.0
 Conversion of BioMethane to Methanol,Bio-methanol,1.0
 Conversion of BioMethane to Methanol,CO2 emission (from carbon-intensive fields),0.25
 Conversion of BioMethane to Methanol,Synthetic natural gas (medium pressure),-1.4
-BioMethanol Cabonylation Process,Acetic acid,1.0
-BioMethanol Cabonylation Process,Bio-methanol,-2.066
-BioMethanol Cabonylation Process,CO2 emission (from carbon-intensive fields),0.15
+BioMethanol Carbonylation Process,Acetic acid,1.0
+BioMethanol Carbonylation Process,Bio-methanol,-2.066
+BioMethanol Carbonylation Process,CO2 emission (from carbon-intensive fields),0.15
 BioMethanol Synthesis via Fischer-Tropsch Process,Bio-methanol,1.0
 BioMethanol Synthesis via Fischer-Tropsch Process,Captured CO2,-0.25
 BioMethanol Synthesis via Fischer-Tropsch Process,Electricity (medium voltage),-0.03
@@ -110,9 +110,9 @@ Conversion of BioMethanol to Olefinic Compounds,Bio-methanol,-2.891
 Conversion of BioMethanol to Olefinic Compounds,CO2 emission (from carbon-intensive fields),25843.33
 Conversion of BioMethanol to Olefinic Compounds,Ethylene,1.0
 Conversion of BioMethanol to Olefinic Compounds,Propylene,1.643
-Bio-diesel,Bio-diesel,1.0
-Bio-ethanol,Bio-ethanol,1.0
-Bio-ethanol,CO2 emission (from nonconcentrated spot sources),-0.2579384463
+Bio diesel,Bio-diesel,1.0
+Bio ethanol,Bio-ethanol,1.0
+Bio ethanol,CO2 emission (from nonconcentrated spot sources),-0.2579384463
 BioMethanol-Powered Bulk Carrier Ship,Bio-methanol,-0.0606
 BioMethanol-Powered Bulk Carrier Ship,CO2 emission (from nonconcentrated spot sources),0.0405359999999999
 BioMethanol-Powered Bulk Carrier Ship,Freight mobility,1.0
@@ -217,7 +217,6 @@ Ethanol-Powered Car with E85 Blend,Gasoline,-0.079
 Ethanol-Powered Car with E85 Blend,Private mobility,1.0
 Electric-Powered Car,Electricity (medium voltage),-0.192
 Electric-Powered Car,Private mobility,1.0
-Fuel Cell-Powered Car with Hydrogen,CO2 emission (from nonconcentrated spot sources),0.022
 Fuel Cell-Powered Car with Hydrogen,Hydrogen (high pressure),-0.256
 Fuel Cell-Powered Car with Hydrogen,Private mobility,1.0
 Gasoline-Powered Car,CO2 emission (from nonconcentrated spot sources),0.116
@@ -270,10 +269,8 @@ Conversion of CO2 to Diesel,Diesel,1.0
 Conversion of CO2 to Diesel,Gasoline,0.388
 Conversion of CO2 to Diesel,Hydrogen (medium pressure),-1.538
 Conversion of CO2 to Jet Fuels,Bio-jetfuel,1.0
-Conversion of CO2 to Jet Fuels,CO2 emission (from carbon-intensive fields),1.023
 Conversion of CO2 to Jet Fuels,Captured CO2,-0.26
 Conversion of CO2 to Jet Fuels,Hydrogen (medium pressure),-1.19
-Conversion of CO2 to Jet Fuels,Wet biomass,-3.413
 100% BioDiesel-Powered Coach,Bio-diesel,-0.122
 100% BioDiesel-Powered Coach,CO2 emission (from nonconcentrated spot sources),0.024
 100% BioDiesel-Powered Coach,Public mobility,1.0
@@ -361,10 +358,10 @@ Methanol-Powered Container Ship,Methanol,-0.116
 Methanol-Powered Container Ship,Freight mobility,1.0
 Conversion of Crops to Ethanol,Bio-ethanol,1.0
 Conversion of Crops to Ethanol,CO2 emission (from carbon-intensive fields),0.154
-Conversion of Crops to Ethanol,Wet biomass,-1.786
+Conversion of Crops to Ethanol,Woody biomass,-1.786
 Conversion of Crops to Jet Fuels,Bio-jetfuel,1.0
 Conversion of Crops to Jet Fuels,CO2 emission (from carbon-intensive fields),1.023
-Conversion of Crops to Jet Fuels,Wet biomass,-3.413
+Conversion of Crops to Jet Fuels,Woody biomass,-3.413
 Cumene Production Process,Acetic acid,0.01
 Cumene Production Process,Acetone,1.0
 Cumene Production Process,Benzene,-3.0
@@ -487,7 +484,7 @@ Deep Oil Reservoir Gas Recovery,Sequestrated CO2,0.95
 Deep Oil Reservoir Gas Recovery,Electricity (medium voltage),-0.0001
 Electricity import,CO2 emission (from nonconcentrated spot sources),0.4818
 Electricity import,Electricity (extra high voltage),1.0
-Electricity exports,Electricity (extra high voltage),-1.0
+Electricity export,Electricity (extra high voltage),-1.0
 Electricity (stored),Stored electricity,1.0
 Electricity Storage,Electricity (low voltage),-1.0
 Electricity Storage,Stored electricity,1.0
@@ -574,9 +571,9 @@ Hydrogen Expansion with Cogeneration from Medium Pressure to Low Pressure,Electr
 Hydrogen Expansion with Cogeneration from Medium Pressure to Low Pressure,Hydrogen (low pressure),1.0
 Hydrogen Expansion with Cogeneration from Medium Pressure to Low Pressure,Hydrogen (medium pressure),-1.0
 Hydrogen Expansion with Cogeneration from Medium Pressure to Low Pressure,"Heat (low temperature, decentralized)",-0.201
-Hydrogen,Hydrogen (high pressure),1.0
-Hydrogen,Hydrogen (low pressure),1.0
-Hydrogen,Hydrogen (medium pressure),1.0
+High Pressure Hydrogen,Hydrogen (high pressure),1.0
+Low Pressure Hydrogen,Hydrogen (low pressure),1.0
+Medium Pressure Hydrogen,Hydrogen (medium pressure),1.0
 Combined Cycle Gas Turbine Hydrogen and Natural Gas Mix,CO2 emission (from carbon-intensive fields),0.32
 Combined Cycle Gas Turbine Hydrogen and Natural Gas Mix,Electricity (high voltage),1.0
 Combined Cycle Gas Turbine Hydrogen and Natural Gas Mix,Hydrogen (medium pressure),-0.362
@@ -688,10 +685,10 @@ Hydrogen Fuel Cell-Powered Light Commercial Vehicle,Freight mobility,1.0
 Gasoline-Powered Light Commercial Vehicle,CO2 emission (from nonconcentrated spot sources),0.414
 Gasoline-Powered Light Commercial Vehicle,Gasoline,-1.529
 Gasoline-Powered Light Commercial Vehicle,Freight mobility,1.0
-Diesel-Powered Light Commercial Vehicle,CO2 emission (from nonconcentrated spot sources),0.075
-Diesel-Powered Light Commercial Vehicle,Diesel,-0.284
-Diesel-Powered Light Commercial Vehicle,Electricity (medium voltage),-0.449
-Diesel-Powered Light Commercial Vehicle,Freight mobility,1.0
+Plug-in Hybrid Diesel-Powered Light Commercial Vehicle,CO2 emission (from nonconcentrated spot sources),0.075
+Plug-in Hybrid Diesel-Powered Light Commercial Vehicle,Diesel,-0.284
+Plug-in Hybrid Diesel-Powered Light Commercial Vehicle,Electricity (medium voltage),-0.449
+Plug-in Hybrid Diesel-Powered Light Commercial Vehicle,Freight mobility,1.0
 Propane-Powered Light Commercial Vehicle,CO2 emission (from nonconcentrated spot sources),0.366
 Propane-Powered Light Commercial Vehicle,Freight mobility,1.0
 Propane-Powered Light Commercial Vehicle,Propane,-1.634
@@ -711,9 +708,9 @@ Conversion of Methane to Methanol,CO2 emission (from carbon-intensive fields),0.
 Conversion of Methane to Methanol,Methanol,1.0
 Conversion of Methane to Methanol,Natural gas (medium pressure),-1.4
 Methanol,Methanol,1.0
-Methanol Cabonylation Process,Acetic acid,1.0
-Methanol Cabonylation Process,CO2 emission (from carbon-intensive fields),0.15
-Methanol Cabonylation Process,Methanol,-2.066
+Methanol Carbonylation Process,Acetic acid,1.0
+Methanol Carbonylation Process,CO2 emission (from carbon-intensive fields),0.15
+Methanol Carbonylation Process,Methanol,-2.066
 Methanol Synthesis via Fischer-Tropsch Process,Captured CO2,-0.25
 Methanol Synthesis via Fischer-Tropsch Process,Electricity (medium voltage),-0.03
 Methanol Synthesis via Fischer-Tropsch Process,Methanol,1.0
@@ -736,6 +733,8 @@ New Hydroelectric Dam,Electricity (extra high voltage),1.0
 New Hydroelectric Dam,Hydro resource,-1.0
 New Hydroelectric Power from River Flow,Electricity (extra high voltage),1.0
 New Hydroelectric Power from River Flow,Hydro resource,-1.0
+New Wind Energy Onshore,Electricity (medium voltage),1.0
+New Wind Energy Onshore,Wind resource,-1.0
 Natural Gas Compression from High Pressure to Extra High Pressure,Electricity (medium voltage),-0.005
 Natural Gas Compression from High Pressure to Extra High Pressure,Natural gas (extra high pressure),1.0
 Natural Gas Compression from High Pressure to Extra High Pressure,Natural gas (high pressure),-1.0
@@ -765,9 +764,9 @@ Natural Gas Expansion with Cogeneration from Medium Pressure to Low Pressure,Ele
 Natural Gas Expansion with Cogeneration from Medium Pressure to Low Pressure,"Heat (low temperature, decentralized)",-0.02
 Natural Gas Expansion with Cogeneration from Medium Pressure to Low Pressure,Natural gas (low pressure),1.0
 Natural Gas Expansion with Cogeneration from Medium Pressure to Low Pressure,Natural gas (medium pressure),-1.0
-Natural gas,Natural gas (high pressure),1.0
-Natural gas,Natural gas (low pressure),1.0
-Natural gas,Natural gas (medium pressure),1.0
+High Pressure Natural gas,Natural gas (high pressure),1.0
+Low Pressure Natural gas,Natural gas (low pressure),1.0
+Medium Pressure Natural gas,Natural gas (medium pressure),1.0
 Plasma Natural Gas Pyrolysis,Sequestrated CO2,0.336
 Plasma Natural Gas Pyrolysis,Hydrogen (medium pressure),1.0
 Plasma Natural Gas Pyrolysis,Heat (high temperature),-0.356
@@ -784,7 +783,6 @@ Natural Gas Reforming,Natural gas (medium pressure),-1.365
 Natural gas (stored),Stored natural gas,1.0
 Natural Gas to Storage,Natural gas (extra high pressure),-1.0
 Natural Gas to Storage,Stored natural gas,1.0
-Nuclear Power Generation,CO2 emission (from carbon-intensive fields),0.011
 Nuclear Power Generation,Electricity (extra high voltage),1.0
 Nuclear Power Generation,Uranium,-2.7
 Open Cycle BioGas Turbine 243 MW,CO2 emission (from carbon-intensive fields),0.524
@@ -859,13 +857,13 @@ Polypropylene,Polypropylene,1.0
 Propane,Propane,1.0
 Propylene,Propylene,1.0
 Polystyrene,Polystyrene,1.0
+Polyvinyl chloride,Polyvinyl chloride,1.0
+Polyvinyl Chloride Formation,Ethylene,-1.511
+Polyvinyl Chloride Formation,Polyvinyl chloride,1.0
 Open Ground Photovoltaic Solar Energy,Electricity (low voltage),1.0
 Open Ground Photovoltaic Solar Energy,Solar resource,-1.0
 Slanted-Roof Photovoltaic Solar Energy,Electricity (low voltage),1.0
 Slanted-Roof Photovoltaic Solar Energy,Solar resource,-1.0
-Polyvinyl chloride,Polyvinyl chloride,1.0
-Polyvinyl Chloride Formation,Ethylene,-1.511
-Polyvinyl Chloride Formation,Polyvinyl chloride,1.0
 Pyrolysis Process,Bio-light fuel oil,1.0
 Pyrolysis Process,CO2 emission (from carbon-intensive fields),0.322
 Pyrolysis Process,Electricity (medium voltage),0.024
@@ -983,7 +981,7 @@ Synthetic Natural Gas Compression from Low Pressure to Medium Pressure,Synthetic
 Synthetic Natural Gas Compression from Medium Pressure to High Pressure,Electricity (medium voltage),-0.004
 Synthetic Natural Gas Compression from Medium Pressure to High Pressure,Synthetic natural gas (high pressure),1.0
 Synthetic Natural Gas Compression from Medium Pressure to High Pressure,Synthetic natural gas (medium pressure),-1.0
-Synthetic natural gas,Synthetic natural gas (extra high pressure),1.0
+Extra High Pressure Synthetic natural gas,Synthetic natural gas (extra high pressure),1.0
 Synthetic Natural Gas Expansion from Extra High Pressure to High Pressure,"Heat (low temperature, decentralized)",-0.001
 Synthetic Natural Gas Expansion from Extra High Pressure to High Pressure,Synthetic natural gas (extra high pressure),-1.0
 Synthetic Natural Gas Expansion from Extra High Pressure to High Pressure,Synthetic natural gas (high pressure),1.0
@@ -1045,6 +1043,8 @@ Storage to Hydrogen,Hydrogen (extra high pressure),1.0
 Storage to Hydrogen,Stored hydrogen,-1.0
 Storage to Natural Gas,Natural gas (extra high pressure),1.0
 Storage to Natural Gas,Stored natural gas,-1.0
+Storage to Synthetic Natural Gas,Synthetic natural gas (extra high pressure),1.0
+Storage to Synthetic Natural Gas,Stored synthetic natural gas,-1.0
 Styrene,Styrene,1.0
 Styrene Polymerization Process,CO2 emission (from carbon-intensive fields),0.003
 Styrene Polymerization Process,Polystyrene,1.0
@@ -1101,18 +1101,18 @@ Propane-Powered Sport Utility Vehicle,Propane,-0.845
 Tidal power,Electricity (medium voltage),1.0
 Tidal power,Tidal resource,-1.0
 Toluene,Toluene,1.0
-Extra High to High Voltage Transformer,Electricity (extra high voltage),-1.018
+Extra High to High Voltage Transformer,Electricity (extra high voltage),-1.0
 Extra High to High Voltage Transformer,Electricity (high voltage),1.0
 High to Extra High Voltage Transformer,Electricity (extra high voltage),1.0
-High to Extra High Voltage Transformer,Electricity (high voltage),-1.018
-High to Medium Voltage Transformer,Electricity (high voltage),-1.027
+High to Extra High Voltage Transformer,Electricity (high voltage),-1.0
+High to Medium Voltage Transformer,Electricity (high voltage),-1.0
 High to Medium Voltage Transformer,Electricity (medium voltage),1.0
-Low to Medium Voltage Transformer,Electricity (low voltage),-1.045
+Low to Medium Voltage Transformer,Electricity (low voltage),-1.0
 Low to Medium Voltage Transformer,Electricity (medium voltage),1.0
 Medium to High Voltage Transformer,Electricity (high voltage),1.0
-Medium to High Voltage Transformer,Electricity (medium voltage),-1.027
+Medium to High Voltage Transformer,Electricity (medium voltage),-1.0
 Medium to Low Voltage Transformer,Electricity (low voltage),1.0
-Medium to Low Voltage Transformer,Electricity (medium voltage),-1.045
+Medium to Low Voltage Transformer,Electricity (medium voltage),-1.0
 BioDiesel-Powered Train,Bio-diesel,-1.025
 BioDiesel-Powered Train,CO2 emission (from nonconcentrated spot sources),0.102
 BioDiesel-Powered Train,Public mobility,1.0
@@ -1212,8 +1212,5 @@ Existing Wind Energy Onshore,Electricity (medium voltage),1.0
 Existing Wind Energy Onshore,Wind resource,-1.0
 Conversion of Wood to Methanol,Bio-methanol,1.0
 Conversion of Wood to Methanol,CO2 emission (from carbon-intensive fields),0.56
-Conversion of Wood to Methanol,Electricity (medium voltage),2.636
-Conversion of Wood to Methanol,Hydrogen (medium pressure),-4.546
-Conversion of Wood to Methanol,"Heat (low temperature, decentralized)",1.0
 Conversion of Wood to Methanol,Woody biomass,-2.083
 Xylene,Xylene,1.0
